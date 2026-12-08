@@ -1,20 +1,28 @@
 {
   "name": "mirave-tools",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Mirave Tools - Suite utilitas all-in-one lokal bebas iklan (Media, Image & PDF, QR & Dev, Downloader).",
   "main": "server.js",
   "type": "module",
   "scripts": {
     "start": "node server.js"
   },
-  "keywords": ["mirave", "tools", "ffmpeg", "pdf", "image", "qr", "converter", "downloader"],
+  "keywords": [
+    "mirave",
+    "tools",
+    "ffmpeg",
+    "pdf",
+    "image",
+    "qr",
+    "converter",
+    "downloader"
+  ],
   "author": "Mirave",
   "license": "MIT",
   "dependencies": {
     "@distube/ytdl-core": "^5.2.1",
-    "cors": "^2.8.5",
     "express": "^4.21.2",
-    "multer": "^1.4.5-lts.1",
+    "multer": "^2.5.0",
     "qrcode": "^1.5.4"
   }
 }

@@ -1,5 +1,4 @@
 import express from "express";
-import cors from "cors";
 import multer from "multer";
 import QRCode from "qrcode";
 import { createRequire } from "module";
@@ -11,6 +10,7 @@ import fs from "fs";
 import path from "path";
 import os from "os";
 import crypto from "crypto";
+import net from "net";
 import { fileURLToPath } from "url";
 
 const execFileAsync = promisify(execFile);
@@ -19,16 +19,124 @@ const __dirname = path.dirname(__filename);
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3030;
+const MIRAVE_PIN = (process.env.MIRAVE_PIN || "").trim();
+const EXEC_TIMEOUT_MS = 120_000;
 
 const UPLOADS_DIR = path.join(__dirname, "uploads");
 const OUTPUTS_DIR = path.join(__dirname, "outputs");
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 fs.mkdirSync(OUTPUTS_DIR, { recursive: true });
 
-app.use(cors());
-app.use(express.json({ limit: "20mb" }));
-app.use(express.static(path.join(__dirname, "public")));
-app.use("/outputs", express.static(OUTPUTS_DIR));
+app.disable("x-powered-by");
+
+// Security headers
+app.use((_req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()");
+  res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+  res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+  res.setHeader(
+    "Content-Security-Policy",
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+  );
+  next();
+});
+
+// Strict Origin / CORS & CSRF protection
+function isAllowedOrigin(origin) {
+  if (!origin) return true;
+  try {
+    const u = new URL(origin);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+    const h = u.hostname;
+    if (h === "localhost" || h === "127.0.0.1" || h === "::1") return true;
+    if (/^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h)) return true;
+    const extra = (process.env.CORS_ORIGINS || "").split(",").map((s) => s.trim()).filter(Boolean);
+    return extra.includes(origin);
+  } catch {
+    return false;
+  }
+}
+
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  if (origin && !isAllowedOrigin(origin)) {
+    return res.status(403).json({ error: "Origin tidak diizinkan." });
+  }
+  if (origin) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Vary", "Origin");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Mirave-Pin");
+  }
+  if (req.method === "OPTIONS") return res.status(204).end();
+  if (["POST", "PUT", "DELETE", "PATCH"].includes(req.method)) {
+    const fetchSite = req.headers["sec-fetch-site"];
+    if (fetchSite === "cross-site" && !origin) {
+      return res.status(403).json({ error: "Cross-site request ditolak." });
+    }
+  }
+  next();
+});
+
+// Rate limiter
+const rateBuckets = new Map();
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, b] of rateBuckets.entries()) {
+    if (now > b.resetAt) rateBuckets.delete(k);
+  }
+}, 60_000).unref();
+
+function getClientIp(req) {
+  const raw = (req.socket?.remoteAddress || "127.0.0.1").toString().replace(/^::ffff:/, "");
+  return raw === "::1" ? "127.0.0.1" : raw;
+}
+
+function rateLimit(maxReqs, windowMs) {
+  return (req, res, next) => {
+    const ip = getClientIp(req);
+    const key = `${ip}:${req.baseUrl}${req.path}`;
+    const now = Date.now();
+    let bucket = rateBuckets.get(key);
+    if (!bucket || now > bucket.resetAt) {
+      bucket = { count: 0, resetAt: now + windowMs };
+      rateBuckets.set(key, bucket);
+    }
+    bucket.count += 1;
+    if (bucket.count > maxReqs) {
+      return res.status(429).json({ error: "Terlalu banyak permintaan, coba lagi sebentar." });
+    }
+    next();
+  };
+}
+
+function checkPin(req, res, next) {
+  if (!MIRAVE_PIN) return next();
+  const provided = (req.headers["x-mirave-pin"] || req.query?.pin || "").toString();
+  const a = Buffer.from(provided);
+  const b = Buffer.from(MIRAVE_PIN);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return res.status(401).json({ error: "PIN akses tidak valid atau diperlukan." });
+  }
+  next();
+}
+
+app.use(express.json({ limit: "2mb" }));
+app.use(express.static(path.join(__dirname, "public"), { dotfiles: "deny" }));
+app.use(
+  "/outputs",
+  express.static(OUTPUTS_DIR, {
+    dotfiles: "deny",
+    setHeaders: (res) => {
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Content-Security-Policy", "sandbox");
+    },
+  })
+);
+app.use("/api", rateLimit(120, 60_000), checkPin);
 
 // Track active connected devices on LAN / localhost
 const connectedDevices = new Map();
@@ -46,15 +154,16 @@ function parseDeviceLabel(ua = "") {
 
 app.use((req, _res, next) => {
   if (req.path.startsWith("/api/") || req.path === "/") {
-    const rawIp = (req.headers["x-forwarded-for"] || req.socket.remoteAddress || "127.0.0.1").toString();
-    const ip = rawIp.replace(/^::ffff:/, "");
+    const ip = getClientIp(req);
     const ua = req.headers["user-agent"] || "";
     const key = `${ip}|${parseDeviceLabel(ua)}`;
-    connectedDevices.set(key, {
-      ip: ip === "::1" ? "127.0.0.1" : ip,
-      device: parseDeviceLabel(ua),
-      lastSeen: Date.now(),
-    });
+    if (connectedDevices.size < 200 || connectedDevices.has(key)) {
+      connectedDevices.set(key, {
+        ip,
+        device: parseDeviceLabel(ua),
+        lastSeen: Date.now(),
+      });
+    }
   }
   next();
 });
@@ -67,10 +176,47 @@ function getActiveDevices() {
   return Array.from(connectedDevices.values()).sort((a, b) => b.lastSeen - a.lastSeen);
 }
 
+const SAFE_IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tiff", ".tif", ".avif", ".heic", ".ico"]);
+const SAFE_MEDIA_EXTS = new Set([".mp3", ".flac", ".wav", ".aac", ".m4a", ".ogg", ".opus", ".mp4", ".webm", ".mov", ".mkv", ".avi", ".m4v", ".gif"]);
+const SAFE_PDF_EXTS = new Set([".pdf"]);
+
+function isPrivateOrLocalHost(hostname) {
+  const h = (hostname || "").toLowerCase().replace(/^\[|\]$/g, "");
+  if (!h || h === "localhost" || h.endsWith(".local") || h.endsWith(".internal")) return true;
+  const ipVer = net.isIP(h);
+  if (ipVer === 4) {
+    const parts = h.split(".").map(Number);
+    if (parts[0] === 0 || parts[0] === 10 || parts[0] === 127) return true;
+    if (parts[0] === 169 && parts[1] === 254) return true;
+    if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true;
+    if (parts[0] === 192 && parts[1] === 168) return true;
+    if (parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127) return true;
+  } else if (ipVer === 6) {
+    if (h === "::1" || h === "::" || h.startsWith("fe80:") || h.startsWith("fc") || h.startsWith("fd") || h.startsWith("::ffff:")) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function validateExternalMediaUrl(rawUrl) {
+  if (typeof rawUrl !== "string") return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 2048 || trimmed.startsWith("-")) return null;
+  try {
+    const u = new URL(trimmed);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    if (isPrivateOrLocalHost(u.hostname)) return null;
+    return u.toString();
+  } catch {
+    return null;
+  }
+}
+
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, UPLOADS_DIR),
   filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname) || "";
+    const ext = path.extname(file.originalname || "").replace(/[^a-zA-Z0-9.]/g, "").slice(0, 16);
     const id = crypto.randomBytes(6).toString("hex");
     cb(null, `${Date.now()}-${id}${ext}`);
   },
@@ -178,6 +324,11 @@ app.get("/api/devices", (_req, res) => {
 // ---------------------------------------------------------------------------
 app.post("/api/media/probe", upload.single("file"), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: "File tidak ditemukan." });
+  const ext = path.extname(req.file.originalname || "").toLowerCase();
+  if (!SAFE_MEDIA_EXTS.has(ext)) {
+    removeFiles([req.file.path]);
+    return res.status(400).json({ error: "Format file media tidak didukung." });
+  }
   try {
     const { stdout } = await execFileAsync("ffprobe", [
       "-v",
@@ -187,7 +338,7 @@ app.post("/api/media/probe", upload.single("file"), async (req, res) => {
       "-show_format",
       "-show_streams",
       req.file.path,
-    ]);
+    ], { timeout: EXEC_TIMEOUT_MS });
     const info = JSON.parse(stdout);
     const vStream = (info.streams || []).find((s) => s.codec_type === "video");
     const aStream = (info.streams || []).find((s) => s.codec_type === "audio");
@@ -204,14 +355,20 @@ app.post("/api/media/probe", upload.single("file"), async (req, res) => {
         : null,
     });
   } catch (err) {
-    res.status(500).json({ error: `Gagal membaca metadata media: ${err.message}` });
+    console.error("ffprobe error:", err.message);
+    res.status(500).json({ error: "Gagal membaca metadata media." });
   } finally {
     removeFiles([req.file.path]);
   }
 });
 
-app.post("/api/media/process", upload.single("file"), async (req, res) => {
+app.post("/api/media/process", rateLimit(20, 60_000), upload.single("file"), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: "File tidak ditemukan." });
+  const ext = path.extname(req.file.originalname || "").toLowerCase();
+  if (!SAFE_MEDIA_EXTS.has(ext)) {
+    removeFiles([req.file.path]);
+    return res.status(400).json({ error: "Format file media tidak didukung." });
+  }
   const {
     format = "mp3",
     bitrate = "320k",
@@ -225,6 +382,8 @@ app.post("/api/media/process", upload.single("file"), async (req, res) => {
     mute = "false",
   } = req.body;
 
+  const allowedBitrates = new Set(["64k", "96k", "128k", "192k", "256k", "320k"]);
+  const safeBitrate = allowedBitrates.has(bitrate) ? bitrate : "320k";
   const allowedFormats = new Set(["mp3", "flac", "wav", "aac", "ogg", "mp4", "webm", "gif"]);
   const targetFmt = allowedFormats.has(format) ? format : "mp3";
   const outExt = targetFmt === "aac" ? "m4a" : targetFmt;
@@ -256,11 +415,11 @@ app.post("/api/media/process", upload.single("file"), async (req, res) => {
   if (["mp3", "flac", "wav", "aac", "ogg"].includes(targetFmt)) {
     args.push("-vn");
     if (aFilters.length) args.push("-af", aFilters.join(","));
-    if (targetFmt === "mp3") args.push("-c:a", "libmp3lame", "-b:a", bitrate);
+    if (targetFmt === "mp3") args.push("-c:a", "libmp3lame", "-b:a", safeBitrate);
     else if (targetFmt === "flac") args.push("-c:a", "flac");
     else if (targetFmt === "wav") args.push("-c:a", "pcm_s16le");
-    else if (targetFmt === "aac") args.push("-c:a", "aac", "-b:a", bitrate);
-    else if (targetFmt === "ogg") args.push("-c:a", "libvorbis", "-b:a", bitrate);
+    else if (targetFmt === "aac") args.push("-c:a", "aac", "-b:a", safeBitrate);
+    else if (targetFmt === "ogg") args.push("-c:a", "libvorbis", "-b:a", safeBitrate);
   } else if (targetFmt === "mp4") {
     const crf = quality === "compact" ? "28" : quality === "high" ? "19" : "23";
     if (vFilters.length) args.push("-vf", vFilters.join(","));
@@ -290,7 +449,7 @@ app.post("/api/media/process", upload.single("file"), async (req, res) => {
   args.push(outPath);
 
   try {
-    await execFileAsync("ffmpeg", args, { maxBuffer: 1024 * 1024 * 20 });
+    await execFileAsync("ffmpeg", args, { maxBuffer: 1024 * 1024 * 20, timeout: EXEC_TIMEOUT_MS });
     const outStat = fs.statSync(outPath);
     res.json({
       ok: true,
@@ -300,8 +459,9 @@ app.post("/api/media/process", upload.single("file"), async (req, res) => {
       outputSize: outStat.size,
     });
   } catch (err) {
+    console.error("ffmpeg error:", err.stderr || err.message);
     removeFiles([outPath]);
-    res.status(500).json({ error: `FFmpeg gagal memproses: ${err.stderr || err.message}` });
+    res.status(500).json({ error: "FFmpeg gagal memproses file media." });
   } finally {
     removeFiles([req.file.path]);
   }
@@ -310,9 +470,16 @@ app.post("/api/media/process", upload.single("file"), async (req, res) => {
 // ---------------------------------------------------------------------------
 // 2. IMAGE TOOLS (ImageMagick - Supports Batch, Rotate, Flip, Filters)
 // ---------------------------------------------------------------------------
-app.post("/api/image/process", upload.array("files", 20), async (req, res) => {
+app.post("/api/image/process", rateLimit(30, 60_000), upload.array("files", 20), async (req, res) => {
   const files = req.files || [];
   if (files.length === 0) return res.status(400).json({ error: "Gambar tidak ditemukan." });
+  for (const file of files) {
+    const ext = path.extname(file.originalname || "").toLowerCase();
+    if (!SAFE_IMAGE_EXTS.has(ext)) {
+      removeFiles(files.map((f) => f.path));
+      return res.status(400).json({ error: "Format gambar tidak didukung atau tidak diizinkan." });
+    }
+  }
   const {
     format = "webp",
     quality = "85",
@@ -350,7 +517,7 @@ app.post("/api/image/process", upload.array("files", 20), async (req, res) => {
         args.push("-quality", String(q));
       }
       args.push(outPath);
-      await execFileAsync("magick", args);
+      await execFileAsync("magick", args, { timeout: EXEC_TIMEOUT_MS });
       const outStat = fs.statSync(outPath);
       results.push({
         filename: outName,
@@ -361,7 +528,8 @@ app.post("/api/image/process", upload.array("files", 20), async (req, res) => {
     }
     res.json({ ok: true, results, ...results[0] });
   } catch (err) {
-    res.status(500).json({ error: `Gagal memproses gambar: ${err.stderr || err.message}` });
+    console.error("magick error:", err.stderr || err.message);
+    res.status(500).json({ error: "Gagal memproses gambar." });
   } finally {
     removeFiles(files.map((f) => f.path));
   }
@@ -370,25 +538,38 @@ app.post("/api/image/process", upload.array("files", 20), async (req, res) => {
 // ---------------------------------------------------------------------------
 // 3. PDF TOOLS (Ghostscript + pdftoppm + ImageMagick)
 // ---------------------------------------------------------------------------
-app.post("/api/pdf/merge", upload.array("files", 25), async (req, res) => {
+function hasValidExt(files, allowedSet) {
+  return files.every((f) => allowedSet.has(path.extname(f.originalname || "").toLowerCase()));
+}
+
+app.post("/api/pdf/merge", rateLimit(20, 60_000), upload.array("files", 25), async (req, res) => {
   const files = req.files || [];
   if (files.length < 2) {
     removeFiles(files.map((f) => f.path));
     return res.status(400).json({ error: "Pilih minimal 2 file PDF untuk digabungkan." });
+  }
+  if (!hasValidExt(files, SAFE_PDF_EXTS)) {
+    removeFiles(files.map((f) => f.path));
+    return res.status(400).json({ error: "Semua file harus berformat .pdf." });
   }
   const outName = `merged-${crypto.randomBytes(4).toString("hex")}.pdf`;
   const outPath = path.join(OUTPUTS_DIR, outName);
   const totalIn = files.reduce((acc, f) => acc + f.size, 0);
 
   try {
-    await execFileAsync("gs", [
-      "-dBATCH",
-      "-dNOPAUSE",
-      "-q",
-      "-sDEVICE=pdfwrite",
-      `-sOutputFile=${outPath}`,
-      ...files.map((f) => f.path),
-    ]);
+    await execFileAsync(
+      "gs",
+      [
+        "-dSAFER",
+        "-dBATCH",
+        "-dNOPAUSE",
+        "-q",
+        "-sDEVICE=pdfwrite",
+        `-sOutputFile=${outPath}`,
+        ...files.map((f) => f.path),
+      ],
+      { timeout: EXEC_TIMEOUT_MS }
+    );
     const outStat = fs.statSync(outPath);
     res.json({
       ok: true,
@@ -398,15 +579,20 @@ app.post("/api/pdf/merge", upload.array("files", 25), async (req, res) => {
       outputSize: outStat.size,
     });
   } catch (err) {
+    console.error("gs merge error:", err.stderr || err.message);
     removeFiles([outPath]);
-    res.status(500).json({ error: `Gagal menggabungkan PDF: ${err.stderr || err.message}` });
+    res.status(500).json({ error: "Gagal menggabungkan PDF." });
   } finally {
     removeFiles(files.map((f) => f.path));
   }
 });
 
-app.post("/api/pdf/compress", upload.single("file"), async (req, res) => {
+app.post("/api/pdf/compress", rateLimit(20, 60_000), upload.single("file"), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: "File PDF tidak ditemukan." });
+  if (!hasValidExt([req.file], SAFE_PDF_EXTS)) {
+    removeFiles([req.file.path]);
+    return res.status(400).json({ error: "File harus berformat .pdf." });
+  }
   const level = req.body.level || "ebook";
   const presetMap = { screen: "/screen", ebook: "/ebook", printer: "/printer" };
   const gsPreset = presetMap[level] || "/ebook";
@@ -414,16 +600,21 @@ app.post("/api/pdf/compress", upload.single("file"), async (req, res) => {
   const outPath = path.join(OUTPUTS_DIR, outName);
 
   try {
-    await execFileAsync("gs", [
-      "-sDEVICE=pdfwrite",
-      "-dCompatibilityLevel=1.4",
-      `-dPDFSETTINGS=${gsPreset}`,
-      "-dNOPAUSE",
-      "-dQUIET",
-      "-dBATCH",
-      `-sOutputFile=${outPath}`,
-      req.file.path,
-    ]);
+    await execFileAsync(
+      "gs",
+      [
+        "-dSAFER",
+        "-sDEVICE=pdfwrite",
+        "-dCompatibilityLevel=1.4",
+        `-dPDFSETTINGS=${gsPreset}`,
+        "-dNOPAUSE",
+        "-dQUIET",
+        "-dBATCH",
+        `-sOutputFile=${outPath}`,
+        req.file.path,
+      ],
+      { timeout: EXEC_TIMEOUT_MS }
+    );
     const outStat = fs.statSync(outPath);
     res.json({
       ok: true,
@@ -433,17 +624,22 @@ app.post("/api/pdf/compress", upload.single("file"), async (req, res) => {
       outputSize: outStat.size,
     });
   } catch (err) {
+    console.error("gs compress error:", err.stderr || err.message);
     removeFiles([outPath]);
-    res.status(500).json({ error: `Gagal mengompres PDF: ${err.stderr || err.message}` });
+    res.status(500).json({ error: "Gagal mengompres PDF." });
   } finally {
     removeFiles([req.file.path]);
   }
 });
 
-app.post("/api/pdf/split", upload.single("file"), async (req, res) => {
+app.post("/api/pdf/split", rateLimit(20, 60_000), upload.single("file"), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: "File PDF tidak ditemukan." });
+  if (!hasValidExt([req.file], SAFE_PDF_EXTS)) {
+    removeFiles([req.file.path]);
+    return res.status(400).json({ error: "File harus berformat .pdf." });
+  }
   const pages = (req.body.pages || "1").replace(/\s+/g, "");
-  if (!/^[0-9,-]+$/.test(pages)) {
+  if (!/^[0-9,-]+$/.test(pages) || pages.length > 64) {
     removeFiles([req.file.path]);
     return res.status(400).json({ error: "Format halaman tidak valid. Contoh: 1-3 atau 1,3,5" });
   }
@@ -451,15 +647,20 @@ app.post("/api/pdf/split", upload.single("file"), async (req, res) => {
   const outPath = path.join(OUTPUTS_DIR, outName);
 
   try {
-    await execFileAsync("gs", [
-      "-sDEVICE=pdfwrite",
-      "-dNOPAUSE",
-      "-dBATCH",
-      "-dQUIET",
-      `-sPageList=${pages}`,
-      `-sOutputFile=${outPath}`,
-      req.file.path,
-    ]);
+    await execFileAsync(
+      "gs",
+      [
+        "-dSAFER",
+        "-sDEVICE=pdfwrite",
+        "-dNOPAUSE",
+        "-dBATCH",
+        "-dQUIET",
+        `-sPageList=${pages}`,
+        `-sOutputFile=${outPath}`,
+        req.file.path,
+      ],
+      { timeout: EXEC_TIMEOUT_MS }
+    );
     const outStat = fs.statSync(outPath);
     res.json({
       ok: true,
@@ -469,19 +670,24 @@ app.post("/api/pdf/split", upload.single("file"), async (req, res) => {
       outputSize: outStat.size,
     });
   } catch (err) {
+    console.error("gs split error:", err.stderr || err.message);
     removeFiles([outPath]);
-    res.status(500).json({ error: `Gagal memisahkan PDF: ${err.stderr || err.message}` });
+    res.status(500).json({ error: "Gagal memisahkan PDF." });
   } finally {
     removeFiles([req.file.path]);
   }
 });
 
-app.post("/api/pdf/to-images", upload.single("file"), async (req, res) => {
+app.post("/api/pdf/to-images", rateLimit(20, 60_000), upload.single("file"), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: "File PDF tidak ditemukan." });
+  if (!hasValidExt([req.file], SAFE_PDF_EXTS)) {
+    removeFiles([req.file.path]);
+    return res.status(400).json({ error: "File harus berformat .pdf." });
+  }
   const prefix = `pdfpage-${crypto.randomBytes(4).toString("hex")}`;
   const outPrefix = path.join(OUTPUTS_DIR, prefix);
   try {
-    await execFileAsync("pdftoppm", ["-png", "-r", "150", req.file.path, outPrefix]);
+    await execFileAsync("pdftoppm", ["-png", "-r", "150", req.file.path, outPrefix], { timeout: EXEC_TIMEOUT_MS });
     const generated = fs
       .readdirSync(OUTPUTS_DIR)
       .filter((f) => f.startsWith(prefix) && f.endsWith(".png"))
@@ -491,21 +697,26 @@ app.post("/api/pdf/to-images", upload.single("file"), async (req, res) => {
       pages: generated.map((name) => ({ filename: name, url: `/outputs/${name}` })),
     });
   } catch (err) {
-    res.status(500).json({ error: `Gagal mengonversi PDF ke PNG: ${err.stderr || err.message}` });
+    console.error("pdftoppm error:", err.stderr || err.message);
+    res.status(500).json({ error: "Gagal mengonversi PDF ke PNG." });
   } finally {
     removeFiles([req.file.path]);
   }
 });
 
-app.post("/api/pdf/from-images", upload.array("files", 30), async (req, res) => {
+app.post("/api/pdf/from-images", rateLimit(20, 60_000), upload.array("files", 30), async (req, res) => {
   const files = req.files || [];
   if (files.length === 0) return res.status(400).json({ error: "Pilih minimal 1 gambar." });
+  if (!hasValidExt(files, SAFE_IMAGE_EXTS)) {
+    removeFiles(files.map((f) => f.path));
+    return res.status(400).json({ error: "Format gambar tidak didukung atau tidak diizinkan." });
+  }
   const outName = `images-to-pdf-${crypto.randomBytes(4).toString("hex")}.pdf`;
   const outPath = path.join(OUTPUTS_DIR, outName);
   const totalIn = files.reduce((acc, f) => acc + f.size, 0);
 
   try {
-    await execFileAsync("magick", [...files.map((f) => f.path), "-auto-orient", outPath]);
+    await execFileAsync("magick", [...files.map((f) => f.path), "-auto-orient", outPath], { timeout: EXEC_TIMEOUT_MS });
     const outStat = fs.statSync(outPath);
     res.json({
       ok: true,
@@ -515,15 +726,20 @@ app.post("/api/pdf/from-images", upload.array("files", 30), async (req, res) => 
       outputSize: outStat.size,
     });
   } catch (err) {
+    console.error("magick img2pdf error:", err.stderr || err.message);
     removeFiles([outPath]);
-    res.status(500).json({ error: `Gagal membuat PDF dari gambar: ${err.stderr || err.message}` });
+    res.status(500).json({ error: "Gagal membuat PDF dari gambar." });
   } finally {
     removeFiles(files.map((f) => f.path));
   }
 });
 
-app.post("/api/pdf/rotate", upload.single("file"), async (req, res) => {
+app.post("/api/pdf/rotate", rateLimit(20, 60_000), upload.single("file"), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: "File PDF tidak ditemukan." });
+  if (!hasValidExt([req.file], SAFE_PDF_EXTS)) {
+    removeFiles([req.file.path]);
+    return res.status(400).json({ error: "File harus berformat .pdf." });
+  }
   const deg = parseInt(req.body.angle || "90", 10);
   const angle = [90, 180, 270].includes(deg) ? deg : 90;
   const psRotate = angle === 90 ? 3 : angle === 180 ? 2 : 1; // Ghostscript PageOrientation 0..3
@@ -531,18 +747,23 @@ app.post("/api/pdf/rotate", upload.single("file"), async (req, res) => {
   const outPath = path.join(OUTPUTS_DIR, outName);
 
   try {
-    await execFileAsync("gs", [
-      "-sDEVICE=pdfwrite",
-      "-dNOPAUSE",
-      "-dBATCH",
-      "-dQUIET",
-      "-dAutoRotatePages=/None",
-      "-c",
-      `<</Orientation ${psRotate}>> setpagedevice`,
-      "-f",
-      req.file.path,
-      `-sOutputFile=${outPath}`,
-    ]);
+    await execFileAsync(
+      "gs",
+      [
+        "-dSAFER",
+        "-sDEVICE=pdfwrite",
+        "-dNOPAUSE",
+        "-dBATCH",
+        "-dQUIET",
+        "-dAutoRotatePages=/None",
+        "-c",
+        `<</Orientation ${psRotate}>> setpagedevice`,
+        "-f",
+        req.file.path,
+        `-sOutputFile=${outPath}`,
+      ],
+      { timeout: EXEC_TIMEOUT_MS }
+    );
     const outStat = fs.statSync(outPath);
     res.json({
       ok: true,
@@ -552,8 +773,9 @@ app.post("/api/pdf/rotate", upload.single("file"), async (req, res) => {
       outputSize: outStat.size,
     });
   } catch (err) {
+    console.error("gs rotate error:", err.stderr || err.message);
     removeFiles([outPath]);
-    res.status(500).json({ error: `Gagal memutar PDF: ${err.stderr || err.message}` });
+    res.status(500).json({ error: "Gagal memutar PDF." });
   } finally {
     removeFiles([req.file.path]);
   }
@@ -586,13 +808,15 @@ app.post("/api/util/qr", async (req, res) => {
 // ---------------------------------------------------------------------------
 // 5. VIDEO / AUDIO DOWNLOADER (YouTube via ytdl-core, others via yt-dlp if available)
 // ---------------------------------------------------------------------------
-app.post("/api/download/info", async (req, res) => {
-  const { url = "" } = req.body;
-  if (!url.trim()) return res.status(400).json({ error: "Masukkan URL video atau musik." });
+app.post("/api/download/info", rateLimit(30, 60_000), async (req, res) => {
+  const safeUrl = validateExternalMediaUrl(req.body?.url);
+  if (!safeUrl) {
+    return res.status(400).json({ error: "URL media tidak valid atau tidak diizinkan." });
+  }
 
-  if (ytdl.validateURL(url)) {
+  if (ytdl.validateURL(safeUrl)) {
     try {
-      const info = await ytdl.getInfo(url);
+      const info = await ytdl.getInfo(safeUrl);
       const vd = info.videoDetails;
       const thumbs = vd.thumbnails || [];
       const thumb = thumbs[thumbs.length - 1]?.url || "";
@@ -621,14 +845,19 @@ app.post("/api/download/info", async (req, res) => {
         formats,
       });
     } catch (err) {
-      return res.status(500).json({ error: `Gagal mengambil info YouTube: ${err.message}` });
+      console.error("ytdl info error:", err.message);
+      return res.status(500).json({ error: "Gagal mengambil info YouTube." });
     }
   }
 
-  // Fallback to yt-dlp for TikTok / IG / SoundCloud / etc.
+  // Fallback to yt-dlp for TikTok / IG / SoundCloud / etc. (strictly --no-exec --no-config --)
   if (await hasBinary("yt-dlp")) {
     try {
-      const { stdout } = await execFileAsync("yt-dlp", ["--dump-single-json", "--no-warnings", url]);
+      const { stdout } = await execFileAsync(
+        "yt-dlp",
+        ["--dump-single-json", "--no-warnings", "--no-exec", "--no-config", "--no-playlist", "--", safeUrl],
+        { timeout: 30_000 }
+      );
       const data = JSON.parse(stdout);
       return res.json({
         ok: true,
@@ -643,7 +872,8 @@ app.post("/api/download/info", async (req, res) => {
         ],
       });
     } catch (err) {
-      return res.status(500).json({ error: `yt-dlp gagal membaca URL: ${err.message}` });
+      console.error("yt-dlp info error:", err.message);
+      return res.status(500).json({ error: "Gagal membaca info media dari URL tersebut." });
     }
   }
 
@@ -652,19 +882,30 @@ app.post("/api/download/info", async (req, res) => {
   });
 });
 
-app.get("/api/download/stream", async (req, res) => {
+app.get("/api/download/stream", rateLimit(20, 60_000), async (req, res) => {
   const { url = "", itag = "bestaudio", title = "mirave-media", ext = "mp4" } = req.query;
-  if (!url) return res.status(400).send("URL required");
+  const safeUrl = validateExternalMediaUrl(String(url));
+  if (!safeUrl) return res.status(400).send("URL tidak valid atau tidak diizinkan");
   const cleanName = `${safeBaseName(String(title))}.${ext === "mp3" || ext === "m4a" ? ext : "mp4"}`;
 
-  if (ytdl.validateURL(String(url)) && !String(itag).startsWith("ytdlp-")) {
+  if (ytdl.validateURL(safeUrl) && !String(itag).startsWith("ytdlp-")) {
     try {
       res.setHeader("Content-Disposition", `attachment; filename="${cleanName}"`);
-      const opt = itag === "bestaudio" ? { filter: "audioonly", quality: "highestaudio" } : { quality: String(itag) };
-      ytdl(String(url), opt).pipe(res);
+      const opt = itag === "bestaudio" ? { filter: "audioonly", quality: "highestaudio" } : { quality: String(itag).replace(/[^0-9]/g, "") || "highest" };
+      const stream = ytdl(safeUrl, opt);
+      stream.on("error", (err) => {
+        console.error("ytdl stream error:", err.message);
+        if (!res.headersSent) res.status(502).send("Gagal mengunduh stream");
+        else res.end();
+      });
+      req.on("close", () => {
+        if (!stream.destroyed) stream.destroy();
+      });
+      stream.pipe(res);
       return;
     } catch (err) {
-      return res.status(500).send(err.message);
+      console.error("ytdl stream init error:", err.message);
+      return res.status(500).send("Gagal memulai unduhan");
     }
   }
 
@@ -672,15 +913,33 @@ app.get("/api/download/stream", async (req, res) => {
     res.setHeader("Content-Disposition", `attachment; filename="${cleanName}"`);
     const args =
       itag === "ytdlp-mp3"
-        ? ["-x", "--audio-format", "mp3", "-o", "-", String(url)]
-        : ["-f", "bv*+ba/b", "--merge-output-format", "mp4", "-o", "-", String(url)];
+        ? ["--no-exec", "--no-config", "--no-playlist", "-x", "--audio-format", "mp3", "-o", "-", "--", safeUrl]
+        : ["--no-exec", "--no-config", "--no-playlist", "-f", "bv*+ba/b", "--merge-output-format", "mp4", "-o", "-", "--", safeUrl];
     const child = spawn("yt-dlp", args);
     child.stdout.pipe(res);
-    child.on("error", () => res.end());
+    child.on("error", () => {
+      if (!res.headersSent) res.status(500).end();
+      else res.end();
+    });
+    req.on("close", () => {
+      if (!child.killed) child.kill("SIGKILL");
+    });
     return;
   }
 
   res.status(400).send("Unsupported download source");
+});
+
+// Global error handler (prevent stack trace / path leaks)
+app.use((err, _req, res, _next) => {
+  console.error("Server error:", err.message);
+  if (err.code === "LIMIT_FILE_SIZE") {
+    return res.status(413).json({ error: "Ukuran file melebihi batas maksimal 500 MB." });
+  }
+  if (err.type === "entity.parse.failed") {
+    return res.status(400).json({ error: "Format JSON tidak valid." });
+  }
+  res.status(err.status || 500).json({ error: "Terjadi kesalahan pada server." });
 });
 
 app.listen(PORT, "0.0.0.0", () => {

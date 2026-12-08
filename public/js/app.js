@@ -2,6 +2,26 @@
   const $ = (sel) => document.querySelector(sel);
   const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
+  function escapeHtml(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function safeUrl(url, allowRelative = true) {
+    const s = String(url ?? "").trim();
+    if (!s) return "";
+    if (allowRelative && (s.startsWith("/") || s.startsWith("icons/"))) return escapeHtml(s);
+    try {
+      const u = new URL(s);
+      if (u.protocol === "http:" || u.protocol === "https:") return escapeHtml(u.toString());
+    } catch {}
+    return "";
+  }
+
   function formatBytes(bytes) {
     if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
     const units = ["B", "KB", "MB", "GB"];
@@ -21,7 +41,7 @@
     el.classList.remove("error");
     if (data.error) {
       el.classList.add("error");
-      el.innerHTML = `<div class="result-meta"><strong>Gagal Memproses</strong><span>${data.error}</span></div>`;
+      el.innerHTML = `<div class="result-meta"><strong>Gagal Memproses</strong><span>${escapeHtml(data.error)}</span></div>`;
       return;
     }
 
@@ -33,7 +53,9 @@
             ${data.results
               .map((r) => {
                 const saved = r.originalSize && r.outputSize ? Math.round(((r.originalSize - r.outputSize) / r.originalSize) * 100) : 0;
-                return `<li><span>${r.filename} <small style="color:var(--text-muted)">(${formatBytes(r.outputSize)}${saved > 0 ? `, -${saved}%` : ""})</small></span><a class="btn-secondary btn-sm" href="${r.url}" download="${r.filename}">Unduh</a></li>`;
+                const fn = escapeHtml(r.filename);
+                const href = safeUrl(r.url);
+                return `<li><span>${fn} <small style="color:var(--text-muted)">(${formatBytes(r.outputSize)}${saved > 0 ? `, -${saved}%` : ""})</small></span><a class="btn-secondary btn-sm" href="${href}" download="${fn}">Unduh</a></li>`;
               })
               .join("")}
           </ul>
@@ -51,21 +73,23 @@
         ? `${formatBytes(data.originalSize)} → ${formatBytes(data.outputSize)}${saved > 0 ? ` (hemat ${saved}%)` : ""}`
         : formatBytes(data.outputSize || 0);
 
+    const safeFileUrl = safeUrl(data.url);
+    const safeFilename = escapeHtml(data.filename);
     let previewHtml = "";
     if (previewType === "audio") {
-      previewHtml = `<audio class="media-preview" controls src="${data.url}"></audio>`;
+      previewHtml = `<audio class="media-preview" controls src="${safeFileUrl}"></audio>`;
     } else if (previewType === "video") {
-      previewHtml = `<video class="media-preview" controls src="${data.url}"></video>`;
+      previewHtml = `<video class="media-preview" controls src="${safeFileUrl}"></video>`;
     } else if (previewType === "image") {
-      previewHtml = `<img class="media-preview" style="object-fit:contain;" src="${data.url}" alt="${data.filename}">`;
+      previewHtml = `<img class="media-preview" style="object-fit:contain;" src="${safeFileUrl}" alt="${safeFilename}">`;
     }
 
     el.innerHTML = `
       <div class="result-meta">
-        <strong>${data.filename}</strong>
-        <span>${sizeText}</span>
+        <strong>${safeFilename}</strong>
+        <span>${escapeHtml(sizeText)}</span>
       </div>
-      <a class="btn-primary btn-sm" href="${data.url}" download="${data.filename}">Unduh File</a>
+      <a class="btn-primary btn-sm" href="${safeFileUrl}" download="${safeFilename}">Unduh File</a>
       ${previewHtml}
     `;
   }
@@ -149,7 +173,7 @@
     const list = $("#modal-devices-list");
     if (list) {
       list.innerHTML = devices.length
-        ? devices.map((d) => `<li><span>${d.device}</span><span class="size">${d.ip}</span></li>`).join("")
+        ? devices.map((d) => `<li><span>${escapeHtml(d.device)}</span><span class="size">${escapeHtml(d.ip)}</span></li>`).join("")
         : `<li><span>Perangkat Ini</span><span class="size">127.0.0.1</span></li>`;
     }
   }
@@ -230,7 +254,7 @@
         if (info.video) pills.push(`Video: ${info.video.codec} ${info.video.width}×${info.video.height}`);
         if (info.audio) pills.push(`Audio: ${info.audio.codec} ${info.audio.sampleRate}Hz`);
         const strip = $("#media-meta-strip");
-        strip.innerHTML = pills.map((p) => `<span class="meta-pill">${p}</span>`).join("");
+        strip.innerHTML = pills.map((p) => `<span class="meta-pill">${escapeHtml(p)}</span>`).join("");
         strip.style.display = "flex";
       }
     } catch {
@@ -285,7 +309,7 @@
   setupDropzone("#img-dropzone", "#img-file-input", (files) => {
     imgFiles = files;
     $("#img-dz-title").textContent = files.length === 1 ? files[0].name : `${files.length} Gambar Dipilih`;
-    $("#img-file-list").innerHTML = files.map((f) => `<li><span>${f.name}</span><span class="size">${formatBytes(f.size)}</span></li>`).join("");
+    $("#img-file-list").innerHTML = files.map((f) => `<li><span>${escapeHtml(f.name)}</span><span class="size">${formatBytes(f.size)}</span></li>`).join("");
     $("#btn-img-process").disabled = files.length === 0;
     $("#img-result").style.display = "none";
   });
@@ -321,7 +345,7 @@
   let pdfMergeFiles = [];
   setupDropzone("#pdf-merge-dropzone", "#pdf-merge-input", (files) => {
     pdfMergeFiles = files;
-    $("#pdf-merge-list").innerHTML = files.map((f) => `<li><span>${f.name}</span><span class="size">${formatBytes(f.size)}</span></li>`).join("");
+    $("#pdf-merge-list").innerHTML = files.map((f) => `<li><span>${escapeHtml(f.name)}</span><span class="size">${formatBytes(f.size)}</span></li>`).join("");
     $("#btn-pdf-merge").disabled = files.length < 2;
     $("#pdf-merge-result").style.display = "none";
   });
@@ -457,7 +481,7 @@
             <span>Klik masing-masing halaman untuk mengunduh:</span>
           </div>
           <div class="actions-row" style="margin-top:0;">
-            ${data.pages.map((p, i) => `<a class="btn-secondary btn-sm" href="${p.url}" download="${p.filename}">Hal ${i + 1}</a>`).join("")}
+            ${data.pages.map((p, i) => `<a class="btn-secondary btn-sm" href="${safeUrl(p.url)}" download="${escapeHtml(p.filename)}">Hal ${i + 1}</a>`).join("")}
           </div>
         `;
       }
@@ -473,7 +497,7 @@
   let img2PdfFiles = [];
   setupDropzone("#img2pdf-dropzone", "#img2pdf-input", (files) => {
     img2PdfFiles = files;
-    $("#img2pdf-list").innerHTML = files.map((f) => `<li><span>${f.name}</span><span class="size">${formatBytes(f.size)}</span></li>`).join("");
+    $("#img2pdf-list").innerHTML = files.map((f) => `<li><span>${escapeHtml(f.name)}</span><span class="size">${formatBytes(f.size)}</span></li>`).join("");
     $("#btn-img2pdf").disabled = files.length === 0;
     $("#img2pdf-result").style.display = "none";
   });
@@ -745,13 +769,14 @@
         return;
       }
       status.textContent = "";
-      $("#dl-thumb").src = data.thumbnail || "icons/mirave-logo.svg";
+      $("#dl-thumb").src = safeUrl(data.thumbnail) || "icons/mirave-logo.svg";
       $("#dl-title").textContent = data.title;
       $("#dl-author").textContent = `${data.author} • ${formatDuration(data.duration)}`;
       $("#dl-formats").innerHTML = (data.formats || [])
         .map((f) => {
           const href = `/api/download/stream?url=${encodeURIComponent(url)}&itag=${encodeURIComponent(f.itag)}&title=${encodeURIComponent(data.title)}&ext=${encodeURIComponent(f.ext)}`;
-          return `<a class="${f.type === "audio" ? "btn-secondary" : "btn-primary"} btn-sm dl-link-btn" data-label="${f.label}" href="${href}">${f.label}</a>`;
+          const safeLabel = escapeHtml(f.label);
+          return `<a class="${f.type === "audio" ? "btn-secondary" : "btn-primary"} btn-sm dl-link-btn" data-label="${safeLabel}" href="${href}">${safeLabel}</a>`;
         })
         .join("");
       card.style.display = "flex";
@@ -762,7 +787,7 @@
           $("#dl-history-wrap").style.display = "block";
           $("#dl-history-list").innerHTML = dlHistory
             .slice(0, 6)
-            .map((h) => `<li><span>${h.title}</span><span class="size">${h.label}</span></li>`)
+            .map((h) => `<li><span>${escapeHtml(h.title)}</span><span class="size">${escapeHtml(h.label)}</span></li>`)
             .join("");
         });
       });
