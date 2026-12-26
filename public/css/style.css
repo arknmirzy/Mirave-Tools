@@ -1203,10 +1203,29 @@ html, body {
     transition: left 0.24s cubic-bezier(0.22, 1, 0.36, 1);
   }
   .sidebar.open { left: 0; }
-  .topbar { padding: 12px 14px; gap: 10px; }
+  .topbar {
+    flex-wrap: wrap;
+    padding: calc(10px + env(safe-area-inset-top, 0px)) 14px 10px;
+    gap: 10px;
+  }
+  .mobile-menu-btn { order: 1; }
+  .topbar-actions {
+    order: 2;
+    margin-left: auto;
+    gap: 8px;
+  }
+  .topbar-search {
+    order: 3;
+    flex: 1 0 100%;
+    max-width: 100%;
+    padding: 8px 14px;
+  }
   .kbd-hint { display: none; }
   .status-pill span#connected-devices-label { display: none; }
   .status-pill { padding: 8px 10px; }
+  .page-header h1 { font-size: 1.45rem; }
+  .panel { padding: 16px; }
+  .dropzone { padding: 22px 16px; }
   .bento-grid { grid-template-columns: 1fr; }
   .tabs { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
   .tabs::-webkit-scrollbar { display: none; }

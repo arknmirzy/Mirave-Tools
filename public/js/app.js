@@ -15,7 +15,7 @@
   function safeUrl(url, allowRelative = true) {
     const s = String(url ?? "").trim();
     if (!s) return "";
-    if (allowRelative && (s.startsWith("/") || s.startsWith("icons/"))) return escapeHtml(s);
+    if (allowRelative && (s.startsWith("/") || s.startsWith("icons/") || s.startsWith("blob:"))) return escapeHtml(s);
     try {
       const u = new URL(s);
       if (u.protocol === "http:" || u.protocol === "https:") return escapeHtml(u.toString());
@@ -175,6 +175,58 @@
   // -------------------------------------------------------------------------
   // Health, Connected Devices & LAN QR Modal
   // -------------------------------------------------------------------------
+  function getToolsRoomId() {
+    const h = window.location.hostname || "";
+    const isLocal = ["localhost", "127.0.0.1"].includes(h) || /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h);
+    if (isLocal) return "";
+    try {
+      const params = new URLSearchParams(window.location.search);
+      let room = (params.get("room") || "").trim();
+      if (!/^[a-zA-Z0-9_-]{4,32}$/.test(room)) {
+        room = (localStorage.getItem("mirave_tools_room") || "").trim();
+      }
+      if (!/^[a-zA-Z0-9_-]{4,32}$/.test(room)) {
+        const bytes = new Uint8Array(6);
+        crypto.getRandomValues(bytes);
+        room = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+      }
+      localStorage.setItem("mirave_tools_room", room);
+      if (params.get("room") !== room) {
+        params.set("room", room);
+        window.history.replaceState(null, "", `${window.location.pathname}?${params.toString()}${window.location.hash || ""}`);
+      }
+      return room;
+    } catch {
+      return "";
+    }
+  }
+
+  function getToolsDeviceId() {
+    try {
+      let id = (localStorage.getItem("mirave_tools_device_id") || "").trim();
+      if (!/^[a-zA-Z0-9_-]{6,48}$/.test(id)) {
+        const bytes = new Uint8Array(8);
+        crypto.getRandomValues(bytes);
+        id = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+        localStorage.setItem("mirave_tools_device_id", id);
+      }
+      return id;
+    } catch {
+      return "web-" + Math.random().toString(36).slice(2, 10);
+    }
+  }
+
+  const toolsRoomId = getToolsRoomId();
+  const toolsDeviceId = getToolsDeviceId();
+  let serverEngines = { ffmpeg: false, magick: false, gs: false, pdftoppm: false };
+
+  function buildDeviceApiUrl(basePath) {
+    const q = new URLSearchParams();
+    if (toolsRoomId) q.set("room", toolsRoomId);
+    if (toolsDeviceId) q.set("deviceId", toolsDeviceId);
+    return `${basePath}?${q.toString()}`;
+  }
+
   let lastDevices = [];
   function renderConnectedDevices(devices = lastDevices) {
     lastDevices = Array.isArray(devices) ? devices : [];
@@ -189,16 +241,17 @@
     const list = $("#modal-devices-list");
     if (list) {
       list.innerHTML = lastDevices.length
-        ? lastDevices.map((d) => `<li><span>${escapeHtml(d.device)}</span><span class="size">${escapeHtml(d.ip)}</span></li>`).join("")
-        : `<li><span>${escapeHtml(t("this_device"))}</span><span class="size">127.0.0.1</span></li>`;
+        ? lastDevices.map((d) => `<li><span>${escapeHtml(d.device)}${d.id === toolsDeviceId ? " (You)" : ""}</span><span class="size">${escapeHtml(d.ip)}</span></li>`).join("")
+        : `<li><span>${escapeHtml(t("this_device"))}</span><span class="size">Local</span></li>`;
     }
   }
   window.addEventListener("mirave-lang-change", () => renderConnectedDevices(lastDevices));
 
   async function loadHealth() {
     try {
-      const res = await fetch("/api/health");
+      const res = await fetch(buildDeviceApiUrl("/api/health"));
       const data = await res.json();
+      if (data.engines) serverEngines = data.engines;
       if (data.qrDataUrl) $("#modal-qr-img").src = data.qrDataUrl;
       if (data.lanUrl) $("#modal-lan-url").textContent = data.lanUrl;
       if (data.devices) renderConnectedDevices(data.devices);
@@ -209,7 +262,7 @@
   loadHealth();
   setInterval(async () => {
     try {
-      const res = await fetch("/api/devices");
+      const res = await fetch(buildDeviceApiUrl("/api/devices"));
       const data = await res.json();
       if (data.devices) renderConnectedDevices(data.devices);
     } catch {
@@ -276,31 +329,125 @@
     }
   });
 
+  function parseTimeSec(str) {
+    const s = String(str || "").trim();
+    if (!s) return null;
+    if (/^\d+(\.\d+)?$/.test(s)) return parseFloat(s);
+    const parts = s.split(":").map(Number);
+    if (parts.some((n) => !Number.isFinite(n))) return null;
+    if (parts.length === 2) return parts[0] * 60 + parts[1];
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    return null;
+  }
+
+  function encodeWavBlob(audioBuffer) {
+    const numCh = Math.min(2, audioBuffer.numberOfChannels);
+    const sr = audioBuffer.sampleRate;
+    const len = audioBuffer.length;
+    const bytesPerSample = 2;
+    const dataSize = len * numCh * bytesPerSample;
+    const buf = new ArrayBuffer(44 + dataSize);
+    const view = new DataView(buf);
+    const writeStr = (off, str) => { for (let i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i)); };
+    writeStr(0, "RIFF");
+    view.setUint32(4, 36 + dataSize, true);
+    writeStr(8, "WAVE");
+    writeStr(12, "fmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, numCh, true);
+    view.setUint32(24, sr, true);
+    view.setUint32(28, sr * numCh * bytesPerSample, true);
+    view.setUint16(32, numCh * bytesPerSample, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, "data");
+    view.setUint32(40, dataSize, true);
+    let offset = 44;
+    const channels = Array.from({ length: numCh }, (_, c) => audioBuffer.getChannelData(c));
+    for (let i = 0; i < len; i++) {
+      for (let c = 0; c < numCh; c++) {
+        const s = Math.max(-1, Math.min(1, channels[c][i]));
+        view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+        offset += 2;
+      }
+    }
+    return new Blob([buf], { type: "audio/wav" });
+  }
+
+  async function processAudioClientSide(file, { speed, volume, startTime, endTime }) {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) throw new Error("Web Audio API is not supported in this browser.");
+    const ctx = new AudioCtx();
+    try {
+      const arr = await file.arrayBuffer();
+      const decoded = await ctx.decodeAudioData(arr);
+      const startSec = Math.max(0, parseTimeSec(startTime) || 0);
+      const endSec = Math.min(decoded.duration, parseTimeSec(endTime) || decoded.duration);
+      const dur = Math.max(0.1, endSec - startSec);
+      const spd = Math.min(2.0, Math.max(0.5, parseFloat(speed) || 1.0));
+      const outFrames = Math.max(1, Math.ceil((dur / spd) * decoded.sampleRate));
+      const offline = new OfflineAudioContext(Math.min(2, decoded.numberOfChannels), outFrames, decoded.sampleRate);
+      const src = offline.createBufferSource();
+      src.buffer = decoded;
+      src.playbackRate.value = spd;
+      const gain = offline.createGain();
+      gain.gain.value = Math.min(2.0, Math.max(0.1, (parseFloat(volume) || 100) / 100));
+      src.connect(gain);
+      gain.connect(offline.destination);
+      src.start(0, startSec, dur);
+      const rendered = await offline.startRendering();
+      const blob = encodeWavBlob(rendered);
+      const base = (file.name || "audio").replace(/\.[^.]+$/, "");
+      return {
+        ok: true,
+        filename: `${base}.wav`,
+        url: URL.createObjectURL(blob),
+        originalSize: file.size,
+        outputSize: blob.size,
+      };
+    } finally {
+      ctx.close().catch(() => {});
+    }
+  }
+
   $("#btn-media-process")?.addEventListener("click", async () => {
     if (!mediaFile) return;
     const btn = $("#btn-media-process");
     btn.disabled = true;
     btn.textContent = t("processing");
-    const fd = new FormData();
-    fd.append("file", mediaFile);
-    fd.append("format", mediaFmt.value);
-    fd.append("bitrate", $("#media-bitrate").value);
-    fd.append("quality", $("#media-quality").value);
-    fd.append("resolution", $("#media-resolution").value);
-    fd.append("fps", $("#media-fps").value);
-    fd.append("speed", $("#media-speed").value);
-    fd.append("volume", $("#media-volume").value);
-    fd.append("mute", String($("#media-mute").checked));
-    fd.append("startTime", $("#media-start").value);
-    fd.append("endTime", $("#media-end").value);
+    const fmt = mediaFmt.value;
+    const isAudio = ["mp3", "flac", "wav", "aac", "ogg"].includes(fmt);
 
-    const previewType = ["mp3", "flac", "wav", "aac", "ogg"].includes(mediaFmt.value)
-      ? "audio"
-      : mediaFmt.value === "gif"
-      ? "image"
-      : "video";
+    const previewType = isAudio ? "audio" : fmt === "gif" ? "image" : "video";
 
     try {
+      if (!serverEngines.ffmpeg) {
+        if (!isAudio) {
+          throw new Error("Video transcoding requires running Mirave Tools locally with FFmpeg.");
+        }
+        const data = await processAudioClientSide(mediaFile, {
+          speed: $("#media-speed").value,
+          volume: $("#media-volume").value,
+          startTime: $("#media-start").value,
+          endTime: $("#media-end").value,
+        });
+        showResult($("#media-result"), data, "audio");
+        return;
+      }
+
+      const fd = new FormData();
+      fd.append("file", mediaFile);
+      fd.append("format", fmt);
+      fd.append("bitrate", $("#media-bitrate").value);
+      fd.append("quality", $("#media-quality").value);
+      fd.append("resolution", $("#media-resolution").value);
+      fd.append("fps", $("#media-fps").value);
+      fd.append("speed", $("#media-speed").value);
+      fd.append("volume", $("#media-volume").value);
+      fd.append("mute", String($("#media-mute").checked));
+      fd.append("startTime", $("#media-start").value);
+      fd.append("endTime", $("#media-end").value);
+
       const res = await fetch("/api/media/process", { method: "POST", body: fd });
       const data = await res.json();
       showResult($("#media-result"), res.ok ? data : { error: data.error }, res.ok ? previewType : null);
@@ -308,7 +455,7 @@
       showResult($("#media-result"), { error: err.message });
     } finally {
       btn.disabled = false;
-      btn.textContent = "Proses Media";
+      btn.textContent = t("btn_media_process");
     }
   });
 
@@ -328,22 +475,159 @@
     $("#img-result").style.display = "none";
   });
 
+  function loadImageFromFile(file) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error(`Failed to decode ${file.name}`)); };
+      img.src = url;
+    });
+  }
+
+  function applySharpenCanvas(ctx, w, h) {
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const src = imgData.data;
+    const out = new Uint8ClampedArray(src.length);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = (y * w + x) * 4;
+        if (x === 0 || y === 0 || x === w - 1 || y === h - 1) {
+          out[idx] = src[idx]; out[idx + 1] = src[idx + 1]; out[idx + 2] = src[idx + 2]; out[idx + 3] = src[idx + 3];
+          continue;
+        }
+        for (let c = 0; c < 3; c++) {
+          const val = 5 * src[idx + c]
+            - src[((y - 1) * w + x) * 4 + c]
+            - src[((y + 1) * w + x) * 4 + c]
+            - src[(y * w + (x - 1)) * 4 + c]
+            - src[(y * w + (x + 1)) * 4 + c];
+          out[idx + c] = Math.max(0, Math.min(255, val));
+        }
+        out[idx + 3] = src[idx + 3];
+      }
+    }
+    imgData.data.set(out);
+    ctx.putImageData(imgData, 0, 0);
+  }
+
+  async function pngBlobToIcoBlob(canvas) {
+    const icoCanvas = document.createElement("canvas");
+    const sz = Math.min(256, Math.max(16, Math.max(canvas.width, canvas.height)));
+    icoCanvas.width = sz;
+    icoCanvas.height = sz;
+    const ictx = icoCanvas.getContext("2d");
+    ictx.drawImage(canvas, 0, 0, sz, sz);
+    const pngBlob = await new Promise((res) => icoCanvas.toBlob(res, "image/png"));
+    const pngBytes = new Uint8Array(await pngBlob.arrayBuffer());
+    const buf = new ArrayBuffer(22 + pngBytes.length);
+    const view = new DataView(buf);
+    view.setUint16(0, 0, true);
+    view.setUint16(2, 1, true);
+    view.setUint16(4, 1, true);
+    view.setUint8(6, sz >= 256 ? 0 : sz);
+    view.setUint8(7, sz >= 256 ? 0 : sz);
+    view.setUint8(8, 0);
+    view.setUint8(9, 0);
+    view.setUint16(10, 1, true);
+    view.setUint16(12, 32, true);
+    view.setUint32(14, pngBytes.length, true);
+    view.setUint32(18, 22, true);
+    new Uint8Array(buf, 22).set(pngBytes);
+    return new Blob([buf], { type: "image/x-icon" });
+  }
+
+  async function processImagesClientSide(files, opts) {
+    const results = [];
+    for (const file of files) {
+      const img = await loadImageFromFile(file);
+      let w = img.naturalWidth || img.width;
+      let h = img.naturalHeight || img.height;
+      const mw = parseInt(opts.maxWidth, 10);
+      if (Number.isFinite(mw) && mw >= 16 && mw <= 8000 && Math.max(w, h) > mw) {
+        const scale = mw / Math.max(w, h);
+        w = Math.max(1, Math.round(w * scale));
+        h = Math.max(1, Math.round(h * scale));
+      }
+      const rot = parseInt(opts.rotate, 10) || 0;
+      const swap = rot === 90 || rot === 270;
+      const cw = swap ? h : w;
+      const ch = swap ? w : h;
+
+      const canvas = document.createElement("canvas");
+      canvas.width = cw;
+      canvas.height = ch;
+      const ctx = canvas.getContext("2d");
+      if (opts.filter === "grayscale") ctx.filter = "grayscale(100%)";
+      else if (opts.filter === "blur") ctx.filter = "blur(2px)";
+
+      ctx.save();
+      ctx.translate(cw / 2, ch / 2);
+      if (rot) ctx.rotate((rot * Math.PI) / 180);
+      ctx.scale(opts.flip === "horizontal" ? -1 : 1, opts.flip === "vertical" ? -1 : 1);
+      if (opts.format === "jpg") {
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(-w / 2, -h / 2, w, h);
+      }
+      ctx.drawImage(img, -w / 2, -h / 2, w, h);
+      ctx.restore();
+
+      if (opts.filter === "sharpen" && cw * ch <= 4000 * 4000) {
+        applySharpenCanvas(ctx, cw, ch);
+      }
+
+      const q = Math.min(1, Math.max(0.1, (parseInt(opts.quality, 10) || 85) / 100));
+      let outExt = opts.format;
+      let blob;
+      if (opts.format === "ico") {
+        blob = await pngBlobToIcoBlob(canvas);
+      } else {
+        const mimeMap = { webp: "image/webp", jpg: "image/jpeg", png: "image/png", avif: "image/avif" };
+        const mime = mimeMap[opts.format] || "image/webp";
+        blob = await new Promise((res) => canvas.toBlob(res, mime, q));
+        if (!blob || (opts.format === "avif" && blob.type !== "image/avif")) {
+          outExt = "webp";
+          blob = await new Promise((res) => canvas.toBlob(res, "image/webp", q));
+        }
+      }
+      const base = (file.name || "image").replace(/\.[^.]+$/, "");
+      const filename = `${base}.${outExt}`;
+      results.push({
+        filename,
+        url: URL.createObjectURL(blob),
+        originalSize: file.size,
+        outputSize: blob.size,
+      });
+    }
+    return { ok: true, results, ...results[0] };
+  }
+
   $("#btn-img-process")?.addEventListener("click", async () => {
     if (imgFiles.length === 0) return;
     const btn = $("#btn-img-process");
     btn.disabled = true;
     btn.textContent = t("processing");
-    const fd = new FormData();
-    imgFiles.forEach((f) => fd.append("files", f));
-    fd.append("format", $("#img-format").value);
-    fd.append("quality", $("#img-quality").value);
-    fd.append("maxWidth", $("#img-maxwidth").value);
-    fd.append("rotate", $("#img-rotate").value);
-    fd.append("flip", $("#img-flip").value);
-    fd.append("filter", $("#img-filter").value);
-    fd.append("stripMeta", String($("#img-strip").checked));
+    const opts = {
+      format: $("#img-format").value,
+      quality: $("#img-quality").value,
+      maxWidth: $("#img-maxwidth").value,
+      rotate: $("#img-rotate").value,
+      flip: $("#img-flip").value,
+      filter: $("#img-filter").value,
+      stripMeta: String($("#img-strip").checked),
+    };
 
     try {
+      if (!serverEngines.magick) {
+        const data = await processImagesClientSide(imgFiles, opts);
+        showResult($("#img-result"), data, imgFiles.length === 1 ? "image" : null);
+        return;
+      }
+
+      const fd = new FormData();
+      imgFiles.forEach((f) => fd.append("files", f));
+      Object.entries(opts).forEach(([k, v]) => fd.append(k, v));
+
       const res = await fetch("/api/image/process", { method: "POST", body: fd });
       const data = await res.json();
       showResult($("#img-result"), res.ok ? data : { error: data.error }, res.ok && imgFiles.length === 1 ? "image" : null);
@@ -351,7 +635,7 @@
       showResult($("#img-result"), { error: err.message });
     } finally {
       btn.disabled = false;
-      btn.textContent = "Proses Gambar";
+      btn.textContent = t("btn_img_process");
     }
   });
 
@@ -515,13 +799,87 @@
     $("#btn-img2pdf").disabled = files.length === 0;
     $("#img2pdf-result").style.display = "none";
   });
+  async function buildPdfFromImagesClientSide(files) {
+    const enc = new TextEncoder();
+    const parts = [enc.encode("%PDF-1.4\n")];
+    const offsets = [0];
+    let byteLen = parts[0].length;
+    const pushObj = (body) => {
+      offsets.push(byteLen);
+      const b = typeof body === "string" ? enc.encode(body) : body;
+      parts.push(b);
+      byteLen += b.length;
+    };
+
+    const pages = [];
+    for (const file of files) {
+      const img = await loadImageFromFile(file);
+      const w = img.naturalWidth || img.width;
+      const h = img.naturalHeight || img.height;
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+      const jpgBlob = await new Promise((res) => canvas.toBlob(res, "image/jpeg", 0.92));
+      const jpgBytes = new Uint8Array(await jpgBlob.arrayBuffer());
+      pages.push({ w, h, jpgBytes });
+    }
+
+    const totalPages = pages.length;
+    // Object 1: Catalog, Object 2: Pages
+    pushObj("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+    const pageObjIds = pages.map((_, idx) => 3 + idx * 3);
+    pushObj(`2 0 obj\n<< /Type /Pages /Kids [${pageObjIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${totalPages} >>\nendobj\n`);
+
+    pages.forEach((p, idx) => {
+      const pageId = 3 + idx * 3;
+      const imgId = pageId + 1;
+      const contentId = pageId + 2;
+      const contentStream = `q\n${p.w} 0 0 ${p.h} 0 0 cm\n/Im0 Do\nQ\n`;
+      pushObj(`${pageId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${p.w} ${p.h}] /Resources << /XObject << /Im0 ${imgId} 0 R >> >> /Contents ${contentId} 0 R >>\nendobj\n`);
+      const imgHeader = enc.encode(`${imgId} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${p.w} /Height ${p.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.jpgBytes.length} >>\nstream\n`);
+      const imgFooter = enc.encode("\nendstream\nendobj\n");
+      const imgCombined = new Uint8Array(imgHeader.length + p.jpgBytes.length + imgFooter.length);
+      imgCombined.set(imgHeader, 0);
+      imgCombined.set(p.jpgBytes, imgHeader.length);
+      imgCombined.set(imgFooter, imgHeader.length + p.jpgBytes.length);
+      pushObj(imgCombined);
+      pushObj(`${contentId} 0 obj\n<< /Length ${contentStream.length} >>\nstream\n${contentStream}endstream\nendobj\n`);
+    });
+
+    const xrefStart = byteLen;
+    let xref = `xref\n0 ${offsets.length}\n0000000000 65535 f \n`;
+    for (let i = 1; i < offsets.length; i++) {
+      xref += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
+    }
+    xref += `trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF`;
+    parts.push(enc.encode(xref));
+
+    const blob = new Blob(parts, { type: "application/pdf" });
+    return {
+      ok: true,
+      filename: "mirave-images.pdf",
+      url: URL.createObjectURL(blob),
+      originalSize: files.reduce((s, f) => s + f.size, 0),
+      outputSize: blob.size,
+    };
+  }
+
   $("#btn-img2pdf")?.addEventListener("click", async () => {
     const btn = $("#btn-img2pdf");
     btn.disabled = true;
-    btn.textContent = "Membuat PDF...";
-    const fd = new FormData();
-    img2PdfFiles.forEach((f) => fd.append("files", f));
+    btn.textContent = t("processing");
     try {
+      if (!serverEngines.magick) {
+        const data = await buildPdfFromImagesClientSide(img2PdfFiles);
+        showResult($("#img2pdf-result"), data);
+        return;
+      }
+      const fd = new FormData();
+      img2PdfFiles.forEach((f) => fd.append("files", f));
       const res = await fetch("/api/pdf/from-images", { method: "POST", body: fd });
       const data = await res.json();
       showResult($("#img2pdf-result"), res.ok ? data : { error: data.error });
@@ -529,7 +887,7 @@
       showResult($("#img2pdf-result"), { error: err.message });
     } finally {
       btn.disabled = false;
-      btn.textContent = "Buat PDF";
+      btn.textContent = t("btn_img2pdf");
     }
   });
 

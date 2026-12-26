@@ -143,7 +143,7 @@ app.use(
 );
 app.use("/api", rateLimit(120, 60_000), checkPin);
 
-// Track active connected devices on LAN / localhost
+// Track active connected devices per room (or LAN locally)
 const connectedDevices = new Map();
 
 function parseDeviceLabel(ua = "") {
@@ -154,31 +154,42 @@ function parseDeviceLabel(ua = "") {
   if (s.includes("mac os") || s.includes("macintosh")) return "macOS";
   if (s.includes("windows")) return "Windows PC";
   if (s.includes("linux")) return "Linux PC";
-  return "Perangkat Web";
+  return "Web Device";
 }
 
-app.use((req, _res, next) => {
-  if (req.path.startsWith("/api/") || req.path === "/") {
-    const ip = getClientIp(req);
-    const ua = req.headers["user-agent"] || "";
-    const key = `${ip}|${parseDeviceLabel(ua)}`;
-    if (connectedDevices.size < 200 || connectedDevices.has(key)) {
-      connectedDevices.set(key, {
-        ip,
-        device: parseDeviceLabel(ua),
-        lastSeen: Date.now(),
-      });
-    }
-  }
-  next();
-});
+function getRoomId(req) {
+  if (!IS_VERCEL) return "lan";
+  const raw = (req.query?.room || req.headers["x-mirave-room"] || "").toString().trim();
+  if (/^[a-zA-Z0-9_-]{4,32}$/.test(raw)) return raw;
+  const ipHash = crypto.createHash("sha256").update(getClientIp(req)).digest("hex").slice(0, 12);
+  return `ip_${ipHash}`;
+}
 
-function getActiveDevices(filterIp = null) {
-  const cutoff = Date.now() - 3 * 60 * 1000;
+function registerDevice(req, roomId) {
+  const rawId = (req.query?.deviceId || req.headers["x-mirave-device"] || "").toString().trim();
+  const deviceId = /^[a-zA-Z0-9_-]{6,48}$/.test(rawId) ? rawId : null;
+  if (!deviceId) return;
+  const ip = getClientIp(req);
+  const ua = req.headers["user-agent"] || "";
+  const label = parseDeviceLabel(ua);
+  const key = `${roomId}|${deviceId}`;
+  if (connectedDevices.size < 300 || connectedDevices.has(key)) {
+    connectedDevices.set(key, {
+      id: deviceId,
+      roomId,
+      ip,
+      device: label,
+      lastSeen: Date.now(),
+    });
+  }
+}
+
+function getActiveDevices(roomId = "lan") {
+  const cutoff = Date.now() - 90 * 1000;
   for (const [k, v] of connectedDevices.entries()) {
     if (v.lastSeen < cutoff) connectedDevices.delete(k);
   }
-  const list = Array.from(connectedDevices.values()).filter((v) => !filterIp || v.ip === filterIp);
+  const list = Array.from(connectedDevices.values()).filter((v) => v.roomId === roomId);
   return list.sort((a, b) => b.lastSeen - a.lastSeen);
 }
 
@@ -296,9 +307,11 @@ app.get("/api/health", async (req, res) => {
     hasBinary("pdftoppm"),
     hasBinary("yt-dlp"),
   ]);
+  const roomId = getRoomId(req);
+  registerDevice(req, roomId);
   const lanIp = getLocalIP();
   const host = req.headers.host || "";
-  const lanUrl = IS_VERCEL && host ? `https://${host}` : `http://${lanIp}:${PORT}`;
+  const lanUrl = IS_VERCEL && host ? `https://${host}/?room=${encodeURIComponent(roomId)}` : `http://${lanIp}:${PORT}`;
   const qrDataUrl = await QRCode.toDataURL(lanUrl, {
     margin: 2,
     width: 240,
@@ -307,9 +320,10 @@ app.get("/api/health", async (req, res) => {
 
   res.json({
     ok: true,
+    roomId,
     lanUrl,
     qrDataUrl,
-    devices: getActiveDevices(IS_VERCEL ? getClientIp(req) : null),
+    devices: getActiveDevices(roomId),
     engines: {
       ffmpeg,
       ffprobe,
@@ -323,7 +337,9 @@ app.get("/api/health", async (req, res) => {
 });
 
 app.get("/api/devices", (req, res) => {
-  res.json({ ok: true, devices: getActiveDevices(IS_VERCEL ? getClientIp(req) : null) });
+  const roomId = getRoomId(req);
+  registerDevice(req, roomId);
+  res.json({ ok: true, devices: getActiveDevices(roomId) });
 });
 
 // ---------------------------------------------------------------------------
