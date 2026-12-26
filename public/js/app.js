@@ -544,46 +544,86 @@
     $("#qr-vcard-fields").style.display = t === "vcard" ? "block" : "none";
   });
 
+  let qrSvgUrl = null;
+  let qrDebounce = null;
+
   async function generateQR() {
-    const t = $("#qr-type").value;
+    const typeVal = $("#qr-type")?.value || "text";
+    const statusEl = $("#qr-status");
     let text = "";
-    if (t === "text") {
-      text = $("#qr-input").value;
-    } else if (t === "wifi") {
-      text = `WIFI:T:${$("#qr-wifi-sec").value};S:${$("#qr-wifi-ssid").value};P:${$("#qr-wifi-pass").value};;`;
-    } else if (t === "wa") {
-      const phone = $("#qr-wa-phone").value.replace(/[^0-9]/g, "");
-      const msg = encodeURIComponent($("#qr-wa-msg").value || "");
-      text = `https://wa.me/${phone}${msg ? `?text=${msg}` : ""}`;
-    } else if (t === "vcard") {
-      text = `BEGIN:VCARD\nVERSION:3.0\nFN:${$("#qr-vc-name").value}\nTEL:${$("#qr-vc-phone").value}\nEMAIL:${$("#qr-vc-email").value}\nEND:VCARD`;
+    if (typeVal === "text") {
+      text = $("#qr-input")?.value || "";
+    } else if (typeVal === "wifi") {
+      const ssid = ($("#qr-wifi-ssid")?.value || "").trim();
+      const pass = $("#qr-wifi-pass")?.value || "";
+      const sec = $("#qr-wifi-sec")?.value || "WPA";
+      if (ssid) text = `WIFI:T:${sec};S:${ssid};P:${pass};;`;
+    } else if (typeVal === "wa") {
+      const phone = ($("#qr-wa-phone")?.value || "").replace(/[^0-9]/g, "");
+      const msg = encodeURIComponent($("#qr-wa-msg")?.value || "");
+      if (phone) text = `https://wa.me/${phone}${msg ? `?text=${msg}` : ""}`;
+    } else if (typeVal === "vcard") {
+      const fn = ($("#qr-vc-name")?.value || "").trim();
+      const tel = ($("#qr-vc-phone")?.value || "").trim();
+      const email = ($("#qr-vc-email")?.value || "").trim();
+      if (fn || tel || email) {
+        text = `BEGIN:VCARD\nVERSION:3.0\nFN:${fn}\nTEL:${tel}\nEMAIL:${email}\nEND:VCARD`;
+      }
     }
-    if (!text.trim()) return;
+
+    if (!text.trim()) {
+      if (statusEl) statusEl.textContent = t("qr_empty_err") === "qr_empty_err" ? "Enter content to generate QR." : t("qr_empty_err");
+      $("#qr-download-actions").style.display = "none";
+      return;
+    }
+
+    if (statusEl) statusEl.textContent = "";
     try {
       const res = await fetch("/api/util/qr", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           text,
-          dark: $("#qr-dark").value,
-          light: $("#qr-light").value,
-          size: Number($("#qr-size").value),
-          ecLevel: $("#qr-ec").value,
+          dark: $("#qr-dark")?.value || "#000000",
+          light: $("#qr-light")?.value || "#ffffff",
+          size: Number($("#qr-size")?.value || 512),
+          ecLevel: $("#qr-ec")?.value || "M",
         }),
       });
       const data = await res.json();
-      if (res.ok) {
+      if (res.ok && data.pngDataUrl) {
         $("#qr-preview-img").src = data.pngDataUrl;
         $("#btn-qr-dl-png").href = data.pngDataUrl;
-        const svgBlob = new Blob([data.svg], { type: "image/svg+xml" });
-        $("#btn-qr-dl-svg").href = URL.createObjectURL(svgBlob);
+        if (data.svg) {
+          if (qrSvgUrl) URL.revokeObjectURL(qrSvgUrl);
+          const svgBlob = new Blob([data.svg], { type: "image/svg+xml" });
+          qrSvgUrl = URL.createObjectURL(svgBlob);
+          $("#btn-qr-dl-svg").href = qrSvgUrl;
+          $("#btn-qr-dl-svg").style.display = "inline-flex";
+        } else {
+          $("#btn-qr-dl-svg").style.display = "none";
+        }
         $("#qr-download-actions").style.display = "flex";
+      } else {
+        if (statusEl) statusEl.textContent = data.error || "Failed to generate QR Code.";
       }
-    } catch {
-      // ignore
+    } catch (err) {
+      if (statusEl) statusEl.textContent = `Error: ${err.message}`;
     }
   }
+
+  function scheduleQR() {
+    clearTimeout(qrDebounce);
+    qrDebounce = setTimeout(generateQR, 220);
+  }
+
   $("#btn-qr-generate")?.addEventListener("click", generateQR);
+  ["#qr-input", "#qr-wifi-ssid", "#qr-wifi-pass", "#qr-wa-phone", "#qr-wa-msg", "#qr-vc-name", "#qr-vc-phone", "#qr-vc-email"].forEach((sel) => {
+    $(sel)?.addEventListener("input", scheduleQR);
+  });
+  ["#qr-type", "#qr-wifi-sec", "#qr-size", "#qr-ec", "#qr-dark", "#qr-light"].forEach((sel) => {
+    $(sel)?.addEventListener("change", generateQR);
+  });
   generateQR();
 
   // JSON Formatter

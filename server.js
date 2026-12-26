@@ -790,23 +790,26 @@ app.post("/api/pdf/rotate", rateLimit(20, 60_000), upload.single("file"), async 
 // 4. QR CODE STUDIO (Supports size & error correction)
 // ---------------------------------------------------------------------------
 app.post("/api/util/qr", async (req, res) => {
-  const { text = "", dark = "#000000", light = "#ffffff", ecLevel = "M", size = 512 } = req.body;
-  if (!text.trim()) return res.status(400).json({ error: "Teks atau URL tidak boleh kosong." });
+  const { text = "", dark = "#000000", light = "#ffffff", ecLevel = "M", size = 512 } = req.body || {};
+  const payload = String(text || "").trim();
+  if (!payload) return res.status(400).json({ error: "Text or URL cannot be empty." });
   const width = Math.min(1024, Math.max(128, parseInt(size, 10) || 512));
+  const safeDark = /^#[0-9a-fA-F]{6}$/.test(String(dark)) ? String(dark) : "#000000";
+  const safeLight = /^#[0-9a-fA-F]{6}$/.test(String(light)) ? String(light) : "#ffffff";
   try {
     const opts = {
       width,
       margin: 2,
       errorCorrectionLevel: ["L", "M", "Q", "H"].includes(ecLevel) ? ecLevel : "M",
-      color: { dark, light },
+      color: { dark: safeDark, light: safeLight },
     };
     const [pngDataUrl, svg] = await Promise.all([
-      QRCode.toDataURL(text, opts),
-      QRCode.toString(text, { ...opts, type: "svg" }),
+      QRCode.toDataURL(payload, opts),
+      QRCode.toString(payload, { ...opts, type: "svg" }),
     ]);
     res.json({ ok: true, pngDataUrl, svg });
   } catch (err) {
-    res.status(500).json({ error: `Gagal membuat QR Code: ${err.message}` });
+    res.status(500).json({ error: `Failed to generate QR Code: ${err.message}` });
   }
 });
 
