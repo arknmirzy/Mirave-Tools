@@ -20,10 +20,11 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = Number(process.env.PORT) || 3030;
 const MIRAVE_PIN = (process.env.MIRAVE_PIN || "").trim();
-const EXEC_TIMEOUT_MS = 120_000;
+const IS_VERCEL = process.env.VERCEL === "1";
+const EXEC_TIMEOUT_MS = IS_VERCEL ? 55_000 : 120_000;
 
-const UPLOADS_DIR = path.join(__dirname, "uploads");
-const OUTPUTS_DIR = path.join(__dirname, "outputs");
+const UPLOADS_DIR = IS_VERCEL ? path.join(os.tmpdir(), "mirave-tools-uploads") : path.join(__dirname, "uploads");
+const OUTPUTS_DIR = IS_VERCEL ? path.join(os.tmpdir(), "mirave-tools-outputs") : path.join(__dirname, "outputs");
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 fs.mkdirSync(OUTPUTS_DIR, { recursive: true });
 
@@ -942,9 +943,13 @@ app.use((err, _req, res, _next) => {
   res.status(err.status || 500).json({ error: "Terjadi kesalahan pada server." });
 });
 
-app.listen(PORT, "0.0.0.0", () => {
-  const ip = getLocalIP();
-  console.log(`\n  Mirave Tools berjalan di:`);
-  console.log(`  - Lokal : http://localhost:${PORT}`);
-  console.log(`  - Wi-Fi : http://${ip}:${PORT}\n`);
-});
+if (!IS_VERCEL) {
+  app.listen(PORT, "0.0.0.0", () => {
+    const ip = getLocalIP();
+    console.log(`\n  Mirave Tools berjalan di:`);
+    console.log(`  - Lokal : http://localhost:${PORT}`);
+    console.log(`  - Wi-Fi : http://${ip}:${PORT}\n`);
+  });
+}
+
+export default app;
