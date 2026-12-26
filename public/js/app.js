@@ -1,6 +1,7 @@
 (() => {
   const $ = (sel) => document.querySelector(sel);
   const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+  const t = (key, vars) => (window.miraveI18n ? window.miraveI18n.t(key, vars) : key);
 
   function escapeHtml(str) {
     return String(str ?? "")
@@ -41,21 +42,21 @@
     el.classList.remove("error");
     if (data.error) {
       el.classList.add("error");
-      el.innerHTML = `<div class="result-meta"><strong>Gagal Memproses</strong><span>${escapeHtml(data.error)}</span></div>`;
+      el.innerHTML = `<div class="result-meta"><strong>${escapeHtml(t("res_failed"))}</strong><span>${escapeHtml(data.error)}</span></div>`;
       return;
     }
 
     if (Array.isArray(data.results) && data.results.length > 1) {
       el.innerHTML = `
         <div class="result-meta" style="width:100%;">
-          <strong>${data.results.length} File Selesai Diproses</strong>
+          <strong>${escapeHtml(t("res_done_multi", { n: data.results.length }))}</strong>
           <ul class="file-list" style="margin-top:8px;">
             ${data.results
               .map((r) => {
                 const saved = r.originalSize && r.outputSize ? Math.round(((r.originalSize - r.outputSize) / r.originalSize) * 100) : 0;
                 const fn = escapeHtml(r.filename);
                 const href = safeUrl(r.url);
-                return `<li><span>${fn} <small style="color:var(--text-muted)">(${formatBytes(r.outputSize)}${saved > 0 ? `, -${saved}%` : ""})</small></span><a class="btn-secondary btn-sm" href="${href}" download="${fn}">Unduh</a></li>`;
+                return `<li><span>${fn} <small style="color:var(--text-muted)">(${formatBytes(r.outputSize)}${saved > 0 ? `, -${saved}%` : ""})</small></span><a class="btn-secondary btn-sm" href="${href}" download="${fn}">${escapeHtml(t("res_download"))}</a></li>`;
               })
               .join("")}
           </ul>
@@ -70,7 +71,7 @@
         : null;
     const sizeText =
       data.originalSize && data.outputSize
-        ? `${formatBytes(data.originalSize)} → ${formatBytes(data.outputSize)}${saved > 0 ? ` (hemat ${saved}%)` : ""}`
+        ? `${formatBytes(data.originalSize)} → ${formatBytes(data.outputSize)}${saved > 0 ? ` (${t("res_saved", { pct: saved })})` : ""}`
         : formatBytes(data.outputSize || 0);
 
     const safeFileUrl = safeUrl(data.url);
@@ -89,7 +90,7 @@
         <strong>${safeFilename}</strong>
         <span>${escapeHtml(sizeText)}</span>
       </div>
-      <a class="btn-primary btn-sm" href="${safeFileUrl}" download="${safeFilename}">Unduh File</a>
+      <a class="btn-primary btn-sm" href="${safeFileUrl}" download="${safeFilename}">${escapeHtml(t("res_download_file"))}</a>
       ${previewHtml}
     `;
   }
@@ -117,10 +118,15 @@
   // -------------------------------------------------------------------------
   // Navigation & Search
   // -------------------------------------------------------------------------
+  function setSidebarOpen(open) {
+    $("#sidebar")?.classList.toggle("open", open);
+    $("#sidebar-backdrop")?.classList.toggle("open", open);
+  }
+
   function switchView(viewId, subtab) {
     $$(".nav-item").forEach((n) => n.classList.toggle("active", n.dataset.view === viewId));
     $$(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${viewId}`));
-    $("#sidebar").classList.remove("open");
+    setSidebarOpen(false);
 
     if (subtab) {
       const container = $(`#view-${viewId}`);
@@ -131,7 +137,8 @@
 
   $$(".nav-item").forEach((item) => item.addEventListener("click", () => switchView(item.dataset.view)));
   $$(".tool-card").forEach((card) => card.addEventListener("click", () => switchView(card.dataset.jump, card.dataset.subtab)));
-  $("#btn-mobile-menu")?.addEventListener("click", () => $("#sidebar").classList.toggle("open"));
+  $("#btn-mobile-menu")?.addEventListener("click", () => setSidebarOpen(!$("#sidebar")?.classList.contains("open")));
+  $("#sidebar-backdrop")?.addEventListener("click", () => setSidebarOpen(false));
 
   $$(".tabs").forEach((tabBar) => {
     tabBar.addEventListener("click", (e) => {
@@ -147,10 +154,15 @@
   searchInput?.addEventListener("input", () => {
     const q = searchInput.value.trim().toLowerCase();
     if (q && !$("#view-overview").classList.contains("active")) switchView("overview");
+    let visibleCount = 0;
     $$(".tool-card").forEach((card) => {
       const hay = `${card.textContent} ${card.dataset.keywords || ""}`.toLowerCase();
-      card.classList.toggle("hidden", q.length > 0 && !hay.includes(q));
+      const hidden = q.length > 0 && !hay.includes(q);
+      card.classList.toggle("hidden", hidden);
+      if (!hidden) visibleCount++;
     });
+    const emptyEl = $("#overview-empty");
+    if (emptyEl) emptyEl.style.display = visibleCount === 0 ? "block" : "none";
   });
 
   window.addEventListener("keydown", (e) => {
@@ -163,28 +175,30 @@
   // -------------------------------------------------------------------------
   // Health, Connected Devices & LAN QR Modal
   // -------------------------------------------------------------------------
-  function renderConnectedDevices(devices = []) {
-    const count = devices.length || 1;
+  let lastDevices = [];
+  function renderConnectedDevices(devices = lastDevices) {
+    lastDevices = Array.isArray(devices) ? devices : [];
+    const count = lastDevices.length || 1;
     const label = $("#connected-devices-label");
     if (label) {
-      const names = devices.map((d) => d.device).slice(0, 2).join(", ");
-      label.textContent = count === 1 ? `${names || "1 Perangkat"} Terhubung` : `${count} Perangkat Terhubung (${names})`;
+      const names = lastDevices.map((d) => d.device).slice(0, 2).join(", ");
+      label.textContent = count === 1
+        ? (names ? t("devices_one_named", { name: names }) : t("devices_1"))
+        : t("devices_many", { count, names });
     }
     const list = $("#modal-devices-list");
     if (list) {
-      list.innerHTML = devices.length
-        ? devices.map((d) => `<li><span>${escapeHtml(d.device)}</span><span class="size">${escapeHtml(d.ip)}</span></li>`).join("")
-        : `<li><span>Perangkat Ini</span><span class="size">127.0.0.1</span></li>`;
+      list.innerHTML = lastDevices.length
+        ? lastDevices.map((d) => `<li><span>${escapeHtml(d.device)}</span><span class="size">${escapeHtml(d.ip)}</span></li>`).join("")
+        : `<li><span>${escapeHtml(t("this_device"))}</span><span class="size">127.0.0.1</span></li>`;
     }
   }
+  window.addEventListener("mirave-lang-change", () => renderConnectedDevices(lastDevices));
 
   async function loadHealth() {
     try {
       const res = await fetch("/api/health");
       const data = await res.json();
-      $("#eng-ffmpeg")?.classList.toggle("active", !!data.engines?.ffmpeg);
-      $("#eng-magick")?.classList.toggle("active", !!data.engines?.magick);
-      $("#eng-gs")?.classList.toggle("active", !!data.engines?.gs);
       if (data.qrDataUrl) $("#modal-qr-img").src = data.qrDataUrl;
       if (data.lanUrl) $("#modal-lan-url").textContent = data.lanUrl;
       if (data.devices) renderConnectedDevices(data.devices);
@@ -266,7 +280,7 @@
     if (!mediaFile) return;
     const btn = $("#btn-media-process");
     btn.disabled = true;
-    btn.textContent = "Memproses...";
+    btn.textContent = t("processing");
     const fd = new FormData();
     fd.append("file", mediaFile);
     fd.append("format", mediaFmt.value);
@@ -308,7 +322,7 @@
 
   setupDropzone("#img-dropzone", "#img-file-input", (files) => {
     imgFiles = files;
-    $("#img-dz-title").textContent = files.length === 1 ? files[0].name : `${files.length} Gambar Dipilih`;
+    $("#img-dz-title").textContent = files.length === 1 ? files[0].name : `${files.length} files`;
     $("#img-file-list").innerHTML = files.map((f) => `<li><span>${escapeHtml(f.name)}</span><span class="size">${formatBytes(f.size)}</span></li>`).join("");
     $("#btn-img-process").disabled = files.length === 0;
     $("#img-result").style.display = "none";
@@ -318,7 +332,7 @@
     if (imgFiles.length === 0) return;
     const btn = $("#btn-img-process");
     btn.disabled = true;
-    btn.textContent = "Memproses...";
+    btn.textContent = t("processing");
     const fd = new FormData();
     imgFiles.forEach((f) => fd.append("files", f));
     fd.append("format", $("#img-format").value);
@@ -593,7 +607,7 @@
   });
   $("#btn-json-copy")?.addEventListener("click", () => {
     navigator.clipboard?.writeText($("#dev-json-input").value);
-    $("#json-status").textContent = "Tersalin";
+    $("#json-status").textContent = t("btn_copied");
   });
 
   // Base64 & URL
@@ -754,7 +768,7 @@
     const status = $("#dl-status");
     const card = $("#dl-preview-card");
     if (!url) return;
-    status.textContent = "Mengambil informasi media...";
+    status.textContent = t("dl_fetching");
     card.style.display = "none";
 
     try {
@@ -765,7 +779,7 @@
       });
       const data = await res.json();
       if (!res.ok) {
-        status.textContent = data.error || "Gagal mengambil info.";
+        status.textContent = data.error || t("dl_failed");
         return;
       }
       status.textContent = "";

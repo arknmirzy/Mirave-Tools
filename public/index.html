@@ -1,12 +1,12 @@
 <!DOCTYPE html>
-<html lang="id">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Mirave Tools — Liquid Glass All-in-One</title>
   <meta name="theme-color" content="#000000">
   <link rel="icon" type="image/svg+xml" href="icons/mirave-logo.svg">
-  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/style.css?v=2">
 </head>
 <body>
   <!-- Animated Liquid Glass Ambient Background -->
@@ -17,6 +17,8 @@
     <div class="liquid-orb orb-4"></div>
     <div class="liquid-grid"></div>
   </div>
+
+  <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
 
   <div class="app-shell">
     <!-- ==================== SIDEBAR ==================== -->
@@ -35,41 +37,31 @@
         <ul>
           <li class="nav-item active" data-view="overview">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 4h7v7H4V4zm9 0h7v7h-7V4zM4 13h7v7H4v-7zm9 0h7v7h-7v-7z"/></svg>
-            <span>Semua Alat</span>
+            <span data-i18n="nav_overview">All Tools</span>
           </li>
           <li class="nav-item" data-view="media">
             <svg class="icon" viewBox="0 0 24 24"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>
-            <span>Media &amp; Audio</span>
+            <span data-i18n="nav_media">Media &amp; Audio</span>
           </li>
           <li class="nav-item" data-view="image-pdf">
             <svg class="icon" viewBox="0 0 24 24"><path d="M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm4 18H6V4h7v5h5v11z"/></svg>
-            <span>Gambar &amp; PDF</span>
+            <span data-i18n="nav_image_pdf">Image &amp; PDF</span>
           </li>
           <li class="nav-item" data-view="qr-dev">
             <svg class="icon" viewBox="0 0 24 24"><path d="M3 11h8V3H3v8zm2-6h4v4H5V5zm8-2v8h8V3h-8zm6 6h-4V5h4v4zM3 21h8v-8H3v8zm2-6h4v4H5v-4zm13-2h-2v3h-3v2h3v3h2v-3h3v-2h-3v-3z"/></svg>
-            <span>QR &amp; Utilitas Dev</span>
+            <span data-i18n="nav_qr_dev">QR &amp; Dev Utilities</span>
           </li>
           <li class="nav-item" data-view="downloader">
             <svg class="icon" viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>
-            <span>Downloader</span>
+            <span data-i18n="nav_downloader">Downloader</span>
           </li>
         </ul>
       </nav>
 
-      <div class="sidebar-engine-box glass-card">
-        <div class="engine-title">LOCAL ENGINES</div>
-        <div class="engine-list" id="engine-status-list">
-          <div class="engine-row"><span>FFmpeg</span><span class="dot" id="eng-ffmpeg"></span></div>
-          <div class="engine-row"><span>ImageMagick</span><span class="dot" id="eng-magick"></span></div>
-          <div class="engine-row"><span>Ghostscript</span><span class="dot" id="eng-gs"></span></div>
-          <div class="engine-row"><span>ytdl-core</span><span class="dot active" id="eng-ytdl"></span></div>
-        </div>
-      </div>
-
       <div class="sidebar-footer">
         <button class="mobile-connect-pill glass-card" id="btn-open-qr">
           <svg viewBox="0 0 24 24"><path d="M17 1.01L7 1c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM17 19H7V5h10v14z"/></svg>
-          <span>Buka di HP (QR Code)</span>
+          <span data-i18n="btn_open_mobile">Open on Phone (QR Code)</span>
         </button>
       </div>
     </aside>
@@ -82,15 +74,19 @@
         </button>
         <div class="topbar-search glass-input">
           <svg class="search-icon" viewBox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
-          <input type="text" id="tool-search-input" placeholder="Cari alat, format (mp3, webp, pdf, qr, jwt, regex)..." autocomplete="off">
+          <input type="text" id="tool-search-input" data-i18n-ph="search_placeholder" placeholder="Search tools, formats (mp3, webp, pdf, qr, jwt, regex)..." autocomplete="off">
           <kbd class="kbd-hint">/</kbd>
         </div>
         <div class="topbar-actions">
-          <button class="status-pill glass-card" id="btn-connected-devices" title="Lihat perangkat yang terhubung">
+          <div class="lang-switch glass-card" role="group" aria-label="Language">
+            <button type="button" class="lang-opt active" data-lang="en">EN</button>
+            <button type="button" class="lang-opt" data-lang="id">ID</button>
+          </div>
+          <button class="status-pill glass-card" id="btn-connected-devices" data-i18n-title="btn_devices_title" title="View connected devices">
             <span class="dot active"></span>
-            <span id="connected-devices-label">1 Perangkat Terhubung</span>
+            <span id="connected-devices-label">1 Device Connected</span>
           </button>
-          <button class="btn-circle glass-card" id="btn-topbar-qr" title="Sambungkan ke HP">
+          <button class="btn-circle glass-card" id="btn-topbar-qr" data-i18n-title="btn_qr_title" title="Connect to phone">
             <svg viewBox="0 0 24 24"><path d="M17 1.01L7 1c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM17 19H7V5h10v14z"/></svg>
           </button>
         </div>
@@ -100,8 +96,8 @@
       <section class="view active" id="view-overview">
         <div class="page-header">
           <div>
-            <h1>Mirave Tools</h1>
-            <p class="subtitle">Utilitas media, gambar, PDF, QR, dan developer berkecepatan tinggi dalam antarmuka Liquid Glass.</p>
+            <h1 data-i18n="overview_title">Mirave Tools</h1>
+            <p class="subtitle" data-i18n="overview_sub">High-speed media, image, PDF, QR, and developer utilities in a Liquid Glass interface.</p>
           </div>
         </div>
 
@@ -111,8 +107,8 @@
               <span class="tool-badge">FFMPEG</span>
               <svg class="arrow-icon" viewBox="0 0 24 24"><path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>
             </div>
-            <h3>Media &amp; Audio Studio</h3>
-            <p>Konversi MP3, FLAC, WAV, AAC, MP4, WebM, GIF, atur speed, volume, resolusi, FPS, dan potong durasi.</p>
+            <h3 data-i18n="card_media_title">Media &amp; Audio Studio</h3>
+            <p data-i18n="card_media_desc">Convert MP3, FLAC, WAV, AAC, MP4, WebM, GIF; adjust speed, volume, resolution, FPS, and trim duration.</p>
           </button>
 
           <button class="tool-card glass-card" data-jump="image-pdf" data-subtab="img-convert" data-keywords="image gambar foto png jpg webp avif ico compress resize batch rotate flip filter">
@@ -120,17 +116,17 @@
               <span class="tool-badge">IMAGEMAGICK</span>
               <svg class="arrow-icon" viewBox="0 0 24 24"><path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>
             </div>
-            <h3>Batch Image Optimizer</h3>
-            <p>Konversi banyak gambar sekaligus ke WebP/JPG/PNG/AVIF/ICO, rotate, flip, filter, resize, dan hapus EXIF.</p>
+            <h3 data-i18n="card_img_title">Batch Image Optimizer</h3>
+            <p data-i18n="card_img_desc">Batch convert images to WebP/JPG/PNG/AVIF/ICO, rotate, flip, filter, resize, and strip EXIF metadata.</p>
           </button>
 
-          <button class="tool-card glass-card" data-jump="image-pdf" data-subtab="pdf-merge" data-keywords="pdf merge split compress rotate png dokumen">
+          <button class="tool-card glass-card" data-jump="image-pdf" data-subtab="pdf-merge" data-keywords="pdf merge split compress rotate png dokumen document">
             <div class="tool-card-top">
               <span class="tool-badge">GHOSTSCRIPT</span>
               <svg class="arrow-icon" viewBox="0 0 24 24"><path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>
             </div>
-            <h3>PDF Studio Lengkap</h3>
-            <p>Gabung banyak PDF, kompres ukuran, pisah halaman, putar orientasi (90°/180°/270°), serta PDF ↔ PNG.</p>
+            <h3 data-i18n="card_pdf_title">Complete PDF Studio</h3>
+            <p data-i18n="card_pdf_desc">Merge multiple PDFs, compress size, split pages, rotate orientation (90°/180°/270°), and PDF ↔ PNG.</p>
           </button>
 
           <button class="tool-card glass-card" data-jump="qr-dev" data-subtab="qr" data-keywords="qr code barcode wifi url whatsapp vcard svg png">
@@ -138,8 +134,8 @@
               <span class="tool-badge">VECTOR</span>
               <svg class="arrow-icon" viewBox="0 0 24 24"><path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>
             </div>
-            <h3>QR Code Studio</h3>
-            <p>Buat QR untuk URL, Wi-Fi, WhatsApp, dan vCard dengan pengaturan koreksi error, ukuran, PNG &amp; SVG.</p>
+            <h3 data-i18n="card_qr_title">QR Code Studio</h3>
+            <p data-i18n="card_qr_desc">Generate QR codes for URL, Wi-Fi, WhatsApp, and vCard with error correction, size, PNG &amp; SVG export.</p>
           </button>
 
           <button class="tool-card glass-card" data-jump="qr-dev" data-subtab="dev" data-keywords="json base64 url hash sha256 uuid color hex rgb hsl jwt timestamp regex">
@@ -147,8 +143,8 @@
               <span class="tool-badge">CLIENT-SIDE</span>
               <svg class="arrow-icon" viewBox="0 0 24 24"><path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>
             </div>
-            <h3>Dev Utilities Pro</h3>
-            <p>JSON Formatter, Base64/URL, SHA Hash &amp; UUID, Color Converter, JWT Decoder, Timestamp, dan Regex Tester.</p>
+            <h3 data-i18n="card_dev_title">Dev Utilities Pro</h3>
+            <p data-i18n="card_dev_desc">JSON Formatter, Base64/URL, SHA Hash &amp; UUID, Color Converter, JWT Decoder, Timestamp, and Regex Tester.</p>
           </button>
 
           <button class="tool-card glass-card" data-jump="downloader" data-keywords="download youtube tiktok ig video mp4 mp3 audio">
@@ -156,18 +152,20 @@
               <span class="tool-badge">STREAM</span>
               <svg class="arrow-icon" viewBox="0 0 24 24"><path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>
             </div>
-            <h3>Video &amp; Audio Downloader</h3>
-            <p>Unduh video MP4 atau audio M4A/MP3 langsung dari tautan YouTube beserta riwayat unduhan sesi.</p>
+            <h3 data-i18n="card_dl_title">Video &amp; Audio Downloader</h3>
+            <p data-i18n="card_dl_desc">Download MP4 video or M4A/MP3 audio directly from YouTube links with session download history.</p>
           </button>
         </div>
+
+        <p class="search-empty-state" id="overview-empty" data-i18n="search_empty" style="display:none;">No matching tools found.</p>
       </section>
 
       <!-- VIEW: MEDIA & AUDIO -->
       <section class="view" id="view-media">
         <div class="page-header">
           <div>
-            <h1>Media &amp; Audio Studio</h1>
-            <p class="subtitle">Konversi, ekstrak audio, atur kecepatan, volume, resolusi, FPS, dan potong durasi dengan FFmpeg lokal.</p>
+            <h1 data-i18n="media_title">Media &amp; Audio Studio</h1>
+            <p class="subtitle" data-i18n="media_sub">Convert, extract audio, adjust speed, volume, resolution, FPS, and trim duration with FFmpeg.</p>
           </div>
         </div>
 
@@ -175,63 +173,63 @@
           <div class="dropzone" id="media-dropzone">
             <input type="file" id="media-file-input" accept="audio/*,video/*" hidden>
             <svg class="dz-icon" viewBox="0 0 24 24"><path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM14 13v4h-4v-4H7l5-5 5 5h-3z"/></svg>
-            <p class="dz-title" id="media-dz-title">Seret file audio/video ke sini atau klik untuk memilih</p>
-            <span class="dz-sub" id="media-dz-sub">MP4, MKV, MOV, WebM, MP3, FLAC, WAV, M4A</span>
+            <p class="dz-title" id="media-dz-title" data-i18n="media_dz_title">Drag an audio/video file here or click to browse</p>
+            <span class="dz-sub" id="media-dz-sub" data-i18n="media_dz_sub">MP4, MKV, MOV, WebM, MP3, FLAC, WAV, M4A</span>
           </div>
 
           <div class="meta-strip" id="media-meta-strip" style="display:none;"></div>
 
           <div class="form-grid">
             <div class="field">
-              <label for="media-format">Format Tujuan</label>
+              <label for="media-format" data-i18n="media_format">Target Format</label>
               <select id="media-format">
-                <optgroup label="Audio (Ekstrak / Konversi)">
-                  <option value="mp3">MP3 (Universal Audio)</option>
-                  <option value="flac">FLAC (Lossless Hi-Res)</option>
-                  <option value="wav">WAV (Uncompressed PCM)</option>
-                  <option value="aac">M4A / AAC</option>
-                  <option value="ogg">OGG Vorbis</option>
+                <optgroup data-i18n-label="opt_group_audio" label="Audio (Extract / Convert)">
+                  <option value="mp3" data-i18n="opt_mp3">MP3 (Universal Audio)</option>
+                  <option value="flac" data-i18n="opt_flac">FLAC (Lossless Hi-Res)</option>
+                  <option value="wav" data-i18n="opt_wav">WAV (Uncompressed PCM)</option>
+                  <option value="aac" data-i18n="opt_aac">M4A / AAC</option>
+                  <option value="ogg" data-i18n="opt_ogg">OGG Vorbis</option>
                 </optgroup>
-                <optgroup label="Video">
-                  <option value="mp4">MP4 (H.264 + AAC)</option>
-                  <option value="webm">WebM (VP9 + Opus)</option>
-                  <option value="gif">GIF Animasi</option>
+                <optgroup data-i18n-label="opt_group_video" label="Video">
+                  <option value="mp4" data-i18n="opt_mp4">MP4 (H.264 + AAC)</option>
+                  <option value="webm" data-i18n="opt_webm">WebM (VP9 + Opus)</option>
+                  <option value="gif" data-i18n="opt_gif">Animated GIF</option>
                 </optgroup>
               </select>
             </div>
 
             <div class="field" id="media-bitrate-field">
-              <label for="media-bitrate">Bitrate Audio</label>
+              <label for="media-bitrate" data-i18n="media_bitrate">Audio Bitrate</label>
               <select id="media-bitrate">
-                <option value="320k">320 kbps (Tinggi)</option>
-                <option value="192k">192 kbps (Standar)</option>
-                <option value="128k">128 kbps (Ringan)</option>
+                <option value="320k" data-i18n="opt_320k">320 kbps (High)</option>
+                <option value="192k" data-i18n="opt_192k">192 kbps (Standard)</option>
+                <option value="128k" data-i18n="opt_128k">128 kbps (Light)</option>
               </select>
             </div>
 
             <div class="field" id="media-quality-field" style="display:none;">
-              <label for="media-quality">Kompresi Video</label>
+              <label for="media-quality" data-i18n="media_quality">Video Compression</label>
               <select id="media-quality">
-                <option value="high">Tinggi (CRF 19)</option>
-                <option value="balanced" selected>Seimbang (CRF 23)</option>
-                <option value="compact">Hemat Ukuran (CRF 28)</option>
+                <option value="high" data-i18n="opt_q_high">High (CRF 19)</option>
+                <option value="balanced" selected data-i18n="opt_q_bal">Balanced (CRF 23)</option>
+                <option value="compact" data-i18n="opt_q_comp">Compact Size (CRF 28)</option>
               </select>
             </div>
 
             <div class="field" id="media-res-field" style="display:none;">
-              <label for="media-resolution">Resolusi Video</label>
+              <label for="media-resolution" data-i18n="media_res">Video Resolution</label>
               <select id="media-resolution">
-                <option value="original">Asli</option>
-                <option value="1080">1080p (Full HD)</option>
-                <option value="720">720p (HD)</option>
-                <option value="480">480p (SD)</option>
+                <option value="original" data-i18n="opt_original">Original</option>
+                <option value="1080" data-i18n="opt_1080">1080p (Full HD)</option>
+                <option value="720" data-i18n="opt_720">720p (HD)</option>
+                <option value="480" data-i18n="opt_480">480p (SD)</option>
               </select>
             </div>
 
             <div class="field" id="media-fps-field" style="display:none;">
-              <label for="media-fps">Frame Rate (FPS)</label>
+              <label for="media-fps" data-i18n="media_fps">Frame Rate (FPS)</label>
               <select id="media-fps">
-                <option value="original">Asli</option>
+                <option value="original" data-i18n="opt_original">Original</option>
                 <option value="60">60 fps</option>
                 <option value="30">30 fps</option>
                 <option value="24">24 fps</option>
@@ -239,32 +237,32 @@
             </div>
 
             <div class="field">
-              <label for="media-speed">Kecepatan (<span id="media-speed-val">1.0x</span>)</label>
+              <label for="media-speed"><span data-i18n="media_speed">Speed</span> (<span id="media-speed-val">1.0x</span>)</label>
               <input type="range" id="media-speed" min="0.5" max="2.0" step="0.1" value="1.0">
             </div>
 
             <div class="field">
-              <label for="media-volume">Volume (<span id="media-volume-val">100%</span>)</label>
+              <label for="media-volume"><span data-i18n="media_volume">Volume</span> (<span id="media-volume-val">100%</span>)</label>
               <input type="range" id="media-volume" min="25" max="200" step="5" value="100">
             </div>
 
             <div class="field">
-              <label for="media-start">Potong Mulai (opsional)</label>
+              <label for="media-start" data-i18n="media_start">Trim Start (optional)</label>
               <input type="text" id="media-start" placeholder="00:00:05">
             </div>
 
             <div class="field">
-              <label for="media-end">Potong Selesai (opsional)</label>
+              <label for="media-end" data-i18n="media_end">Trim End (optional)</label>
               <input type="text" id="media-end" placeholder="00:00:30">
             </div>
 
             <div class="field checkbox-field" id="media-mute-field" style="display:none;">
-              <label><input type="checkbox" id="media-mute"> Bisukan Audio Video (Mute)</label>
+              <label><input type="checkbox" id="media-mute"> <span data-i18n="media_mute">Mute Video Audio</span></label>
             </div>
           </div>
 
           <div class="actions-row">
-            <button class="btn-primary" id="btn-media-process" disabled>Proses Media</button>
+            <button class="btn-primary" id="btn-media-process" data-i18n="btn_media_process" disabled>Process Media</button>
           </div>
 
           <div class="result-box" id="media-result" style="display:none;"></div>
@@ -275,19 +273,19 @@
       <section class="view" id="view-image-pdf">
         <div class="page-header">
           <div>
-            <h1>Gambar &amp; PDF Studio</h1>
-            <p class="subtitle">Batch image optimization dan manipulasi dokumen PDF lengkap dengan ImageMagick &amp; Ghostscript.</p>
+            <h1 data-i18n="imgpdf_title">Image &amp; PDF Studio</h1>
+            <p class="subtitle" data-i18n="imgpdf_sub">Batch image optimization and complete PDF document manipulation with ImageMagick &amp; Ghostscript.</p>
           </div>
         </div>
 
         <div class="tabs" id="imgpdf-tabs">
-          <button class="tab-btn active" data-tab="img-convert">Batch Gambar</button>
-          <button class="tab-btn" data-tab="pdf-merge">Gabung PDF</button>
-          <button class="tab-btn" data-tab="pdf-compress">Kompres PDF</button>
-          <button class="tab-btn" data-tab="pdf-split">Pisah PDF</button>
-          <button class="tab-btn" data-tab="pdf-rotate">Putar PDF</button>
-          <button class="tab-btn" data-tab="pdf-to-img">PDF → PNG</button>
-          <button class="tab-btn" data-tab="img-to-pdf">Gambar → PDF</button>
+          <button class="tab-btn active" data-tab="img-convert" data-i18n="tab_img_convert">Batch Images</button>
+          <button class="tab-btn" data-tab="pdf-merge" data-i18n="tab_pdf_merge">Merge PDF</button>
+          <button class="tab-btn" data-tab="pdf-compress" data-i18n="tab_pdf_compress">Compress PDF</button>
+          <button class="tab-btn" data-tab="pdf-split" data-i18n="tab_pdf_split">Split PDF</button>
+          <button class="tab-btn" data-tab="pdf-rotate" data-i18n="tab_pdf_rotate">Rotate PDF</button>
+          <button class="tab-btn" data-tab="pdf-to-img" data-i18n="tab_pdf_to_img">PDF → PNG</button>
+          <button class="tab-btn" data-tab="img-to-pdf" data-i18n="tab_img_to_pdf">Images → PDF</button>
         </div>
 
         <!-- Subtab: Batch Image Convert -->
@@ -295,61 +293,62 @@
           <div class="panel glass-panel">
             <div class="dropzone" id="img-dropzone">
               <input type="file" id="img-file-input" accept="image/*" multiple hidden>
-              <p class="dz-title" id="img-dz-title">Pilih atau seret 1 atau banyak gambar sekaligus</p>
-              <span class="dz-sub" id="img-dz-sub">PNG, JPG, WebP, AVIF, SVG, BMP (maks 20 file)</span>
+              <svg class="dz-icon" viewBox="0 0 24 24"><path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM14 13v4h-4v-4H7l5-5 5 5h-3z"/></svg>
+              <p class="dz-title" id="img-dz-title" data-i18n="img_dz_title">Select or drag 1 or multiple images at once</p>
+              <span class="dz-sub" id="img-dz-sub" data-i18n="img_dz_sub">PNG, JPG, WebP, AVIF, SVG, BMP (max 20 files)</span>
             </div>
             <ul class="file-list" id="img-file-list"></ul>
             <div class="form-grid">
               <div class="field">
-                <label for="img-format">Format Output</label>
+                <label for="img-format" data-i18n="img_format">Output Format</label>
                 <select id="img-format">
-                  <option value="webp">WebP (Modern &amp; Ringan)</option>
+                  <option value="webp" data-i18n="opt_webp">WebP (Modern &amp; Light)</option>
                   <option value="jpg">JPG</option>
-                  <option value="png">PNG (Lossless)</option>
+                  <option value="png" data-i18n="opt_png">PNG (Lossless)</option>
                   <option value="avif">AVIF</option>
-                  <option value="ico">ICO (Favicon)</option>
+                  <option value="ico" data-i18n="opt_ico">ICO (Favicon)</option>
                 </select>
               </div>
               <div class="field">
-                <label for="img-quality">Kualitas (<span id="img-quality-val">85</span>%)</label>
+                <label for="img-quality"><span data-i18n="img_quality">Quality</span> (<span id="img-quality-val">85</span>%)</label>
                 <input type="range" id="img-quality" min="10" max="100" value="85">
               </div>
               <div class="field">
-                <label for="img-maxwidth">Lebar Maksimal px</label>
-                <input type="number" id="img-maxwidth" placeholder="Misal: 1920">
+                <label for="img-maxwidth" data-i18n="img_maxwidth">Max Width (px)</label>
+                <input type="number" id="img-maxwidth" data-i18n-ph="img_maxwidth_ph" placeholder="e.g. 1920">
               </div>
               <div class="field">
-                <label for="img-rotate">Putar</label>
+                <label for="img-rotate" data-i18n="img_rotate">Rotate</label>
                 <select id="img-rotate">
-                  <option value="0">0° (Asli)</option>
-                  <option value="90">90° Searah Jarum Jam</option>
+                  <option value="0" data-i18n="opt_rot_0">0° (Original)</option>
+                  <option value="90" data-i18n="opt_rot_90">90° Clockwise</option>
                   <option value="180">180°</option>
                   <option value="270">270°</option>
                 </select>
               </div>
               <div class="field">
-                <label for="img-flip">Balik (Flip)</label>
+                <label for="img-flip" data-i18n="img_flip">Flip</label>
                 <select id="img-flip">
-                  <option value="none">Tidak</option>
+                  <option value="none" data-i18n="opt_none">None</option>
                   <option value="horizontal">Horizontal</option>
-                  <option value="vertical">Vertikal</option>
+                  <option value="vertical" data-i18n="opt_vertical">Vertical</option>
                 </select>
               </div>
               <div class="field">
-                <label for="img-filter">Filter</label>
+                <label for="img-filter" data-i18n="img_filter">Filter</label>
                 <select id="img-filter">
                   <option value="none">Normal</option>
-                  <option value="grayscale">Grayscale (Hitam Putih)</option>
-                  <option value="sharpen">Sharpen (Pertajam)</option>
-                  <option value="blur">Soft Blur</option>
+                  <option value="grayscale" data-i18n="opt_gray">Grayscale (B&amp;W)</option>
+                  <option value="sharpen" data-i18n="opt_sharpen">Sharpen</option>
+                  <option value="blur" data-i18n="opt_blur">Soft Blur</option>
                 </select>
               </div>
               <div class="field checkbox-field">
-                <label><input type="checkbox" id="img-strip" checked> Hapus Metadata EXIF</label>
+                <label><input type="checkbox" id="img-strip" checked> <span data-i18n="img_strip">Strip EXIF Metadata</span></label>
               </div>
             </div>
             <div class="actions-row">
-              <button class="btn-primary" id="btn-img-process" disabled>Proses Gambar</button>
+              <button class="btn-primary" id="btn-img-process" data-i18n="btn_img_process" disabled>Process Images</button>
             </div>
             <div class="result-box" id="img-result" style="display:none;"></div>
           </div>
@@ -360,12 +359,13 @@
           <div class="panel glass-panel">
             <div class="dropzone" id="pdf-merge-dropzone">
               <input type="file" id="pdf-merge-input" accept="application/pdf" multiple hidden>
-              <p class="dz-title" id="pdf-merge-title">Pilih beberapa file PDF untuk digabungkan</p>
-              <span class="dz-sub" id="pdf-merge-sub">Minimal 2 file PDF</span>
+              <svg class="dz-icon" viewBox="0 0 24 24"><path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM14 13v4h-4v-4H7l5-5 5 5h-3z"/></svg>
+              <p class="dz-title" id="pdf-merge-title" data-i18n="pdf_merge_title">Select multiple PDF files to merge</p>
+              <span class="dz-sub" id="pdf-merge-sub" data-i18n="pdf_merge_sub">Minimum 2 PDF files</span>
             </div>
             <ul class="file-list" id="pdf-merge-list"></ul>
             <div class="actions-row">
-              <button class="btn-primary" id="btn-pdf-merge" disabled>Gabungkan PDF</button>
+              <button class="btn-primary" id="btn-pdf-merge" data-i18n="btn_pdf_merge" disabled>Merge PDFs</button>
             </div>
             <div class="result-box" id="pdf-merge-result" style="display:none;"></div>
           </div>
@@ -376,21 +376,22 @@
           <div class="panel glass-panel">
             <div class="dropzone" id="pdf-compress-dropzone">
               <input type="file" id="pdf-compress-input" accept="application/pdf" hidden>
-              <p class="dz-title" id="pdf-compress-title">Pilih file PDF yang ingin dikompres</p>
-              <span class="dz-sub" id="pdf-compress-sub">Mengoptimalkan gambar dan font di dalam PDF</span>
+              <svg class="dz-icon" viewBox="0 0 24 24"><path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM14 13v4h-4v-4H7l5-5 5 5h-3z"/></svg>
+              <p class="dz-title" id="pdf-compress-title" data-i18n="pdf_compress_title">Select a PDF file to compress</p>
+              <span class="dz-sub" id="pdf-compress-sub" data-i18n="pdf_compress_sub">Optimizes embedded images and fonts inside the PDF</span>
             </div>
             <div class="form-grid">
               <div class="field">
-                <label for="pdf-compress-level">Tingkat Kompresi</label>
+                <label for="pdf-compress-level" data-i18n="pdf_compress_level">Compression Level</label>
                 <select id="pdf-compress-level">
-                  <option value="ebook" selected>Seimbang (150 dpi — Ebook)</option>
-                  <option value="screen">Maksimal Hemat (72 dpi — Layar)</option>
-                  <option value="printer">Kualitas Cetak (300 dpi — Printer)</option>
+                  <option value="ebook" selected data-i18n="opt_pdf_ebook">Balanced (150 dpi — Ebook)</option>
+                  <option value="screen" data-i18n="opt_pdf_screen">Max Savings (72 dpi — Screen)</option>
+                  <option value="printer" data-i18n="opt_pdf_printer">Print Quality (300 dpi — Printer)</option>
                 </select>
               </div>
             </div>
             <div class="actions-row">
-              <button class="btn-primary" id="btn-pdf-compress" disabled>Kompres PDF</button>
+              <button class="btn-primary" id="btn-pdf-compress" data-i18n="btn_pdf_compress" disabled>Compress PDF</button>
             </div>
             <div class="result-box" id="pdf-compress-result" style="display:none;"></div>
           </div>
@@ -401,17 +402,18 @@
           <div class="panel glass-panel">
             <div class="dropzone" id="pdf-split-dropzone">
               <input type="file" id="pdf-split-input" accept="application/pdf" hidden>
-              <p class="dz-title" id="pdf-split-title">Pilih file PDF yang ingin diambil halamannya</p>
-              <span class="dz-sub" id="pdf-split-sub">Masukkan rentang halaman di bawah</span>
+              <svg class="dz-icon" viewBox="0 0 24 24"><path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM14 13v4h-4v-4H7l5-5 5 5h-3z"/></svg>
+              <p class="dz-title" id="pdf-split-title" data-i18n="pdf_split_title">Select a PDF file to extract pages from</p>
+              <span class="dz-sub" id="pdf-split-sub" data-i18n="pdf_split_sub">Enter page range below</span>
             </div>
             <div class="form-grid">
               <div class="field">
-                <label for="pdf-split-pages">Halaman (contoh: 1-3 atau 1,4,5)</label>
+                <label for="pdf-split-pages" data-i18n="pdf_split_pages">Pages (e.g. 1-3 or 1,4,5)</label>
                 <input type="text" id="pdf-split-pages" value="1-2" placeholder="1-3">
               </div>
             </div>
             <div class="actions-row">
-              <button class="btn-primary" id="btn-pdf-split" disabled>Ekstrak Halaman</button>
+              <button class="btn-primary" id="btn-pdf-split" data-i18n="btn_pdf_split" disabled>Extract Pages</button>
             </div>
             <div class="result-box" id="pdf-split-result" style="display:none;"></div>
           </div>
@@ -422,21 +424,22 @@
           <div class="panel glass-panel">
             <div class="dropzone" id="pdf-rotate-dropzone">
               <input type="file" id="pdf-rotate-input" accept="application/pdf" hidden>
-              <p class="dz-title" id="pdf-rotate-title">Pilih file PDF yang ingin diputar orientasinya</p>
-              <span class="dz-sub" id="pdf-rotate-sub">Putar seluruh halaman 90°, 180°, atau 270°</span>
+              <svg class="dz-icon" viewBox="0 0 24 24"><path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM14 13v4h-4v-4H7l5-5 5 5h-3z"/></svg>
+              <p class="dz-title" id="pdf-rotate-title" data-i18n="pdf_rotate_title">Select a PDF file to rotate</p>
+              <span class="dz-sub" id="pdf-rotate-sub" data-i18n="pdf_rotate_sub">Rotate all pages by 90°, 180°, or 270°</span>
             </div>
             <div class="form-grid">
               <div class="field">
-                <label for="pdf-rotate-angle">Sudut Putar</label>
+                <label for="pdf-rotate-angle" data-i18n="pdf_rotate_angle">Rotation Angle</label>
                 <select id="pdf-rotate-angle">
-                  <option value="90">90° Searah Jarum Jam</option>
-                  <option value="180">180° (Terbalik)</option>
-                  <option value="270">270° Berlawanan Jarum Jam</option>
+                  <option value="90" data-i18n="opt_rot_90">90° Clockwise</option>
+                  <option value="180" data-i18n="opt_rot_180">180° (Upside Down)</option>
+                  <option value="270" data-i18n="opt_rot_270">270° Counter-Clockwise</option>
                 </select>
               </div>
             </div>
             <div class="actions-row">
-              <button class="btn-primary" id="btn-pdf-rotate" disabled>Putar PDF</button>
+              <button class="btn-primary" id="btn-pdf-rotate" data-i18n="btn_pdf_rotate" disabled>Rotate PDF</button>
             </div>
             <div class="result-box" id="pdf-rotate-result" style="display:none;"></div>
           </div>
@@ -447,11 +450,12 @@
           <div class="panel glass-panel">
             <div class="dropzone" id="pdf-toimg-dropzone">
               <input type="file" id="pdf-toimg-input" accept="application/pdf" hidden>
-              <p class="dz-title" id="pdf-toimg-title">Pilih file PDF untuk dikonversi ke gambar PNG</p>
-              <span class="dz-sub" id="pdf-toimg-sub">Setiap halaman akan menjadi file PNG terpisah</span>
+              <svg class="dz-icon" viewBox="0 0 24 24"><path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM14 13v4h-4v-4H7l5-5 5 5h-3z"/></svg>
+              <p class="dz-title" id="pdf-toimg-title" data-i18n="pdf_toimg_title">Select a PDF file to convert to PNG images</p>
+              <span class="dz-sub" id="pdf-toimg-sub" data-i18n="pdf_toimg_sub">Each page will be exported as a separate PNG file</span>
             </div>
             <div class="actions-row">
-              <button class="btn-primary" id="btn-pdf-toimg" disabled>Konversi ke PNG</button>
+              <button class="btn-primary" id="btn-pdf-toimg" data-i18n="btn_pdf_toimg" disabled>Convert to PNG</button>
             </div>
             <div class="result-box" id="pdf-toimg-result" style="display:none;"></div>
           </div>
@@ -462,12 +466,13 @@
           <div class="panel glass-panel">
             <div class="dropzone" id="img2pdf-dropzone">
               <input type="file" id="img2pdf-input" accept="image/*" multiple hidden>
-              <p class="dz-title" id="img2pdf-title">Pilih beberapa gambar untuk dijadikan 1 PDF</p>
-              <span class="dz-sub" id="img2pdf-sub">Urutan sesuai file yang dipilih</span>
+              <svg class="dz-icon" viewBox="0 0 24 24"><path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM14 13v4h-4v-4H7l5-5 5 5h-3z"/></svg>
+              <p class="dz-title" id="img2pdf-title" data-i18n="img2pdf_title">Select multiple images to combine into 1 PDF</p>
+              <span class="dz-sub" id="img2pdf-sub" data-i18n="img2pdf_sub">Ordered by selected files</span>
             </div>
             <ul class="file-list" id="img2pdf-list"></ul>
             <div class="actions-row">
-              <button class="btn-primary" id="btn-img2pdf" disabled>Buat PDF</button>
+              <button class="btn-primary" id="btn-img2pdf" data-i18n="btn_img2pdf" disabled>Create PDF</button>
             </div>
             <div class="result-box" id="img2pdf-result" style="display:none;"></div>
           </div>
@@ -478,39 +483,39 @@
       <section class="view" id="view-qr-dev">
         <div class="page-header">
           <div>
-            <h1>QR Code &amp; Utilitas Developer Pro</h1>
-            <p class="subtitle">Generator QR vektor lengkap serta rangkaian alat pengembang real-time di browser Anda.</p>
+            <h1 data-i18n="qrdev_title">QR Code &amp; Developer Utilities Pro</h1>
+            <p class="subtitle" data-i18n="qrdev_sub">Vector QR generator and a real-time suite of developer utilities right in your browser.</p>
           </div>
         </div>
 
         <div class="tabs" id="qrdev-tabs">
-          <button class="tab-btn active" data-tab="qr">QR Code Studio</button>
-          <button class="tab-btn" data-tab="dev">Dev Utilities (JSON, JWT, Regex, Hash)</button>
+          <button class="tab-btn active" data-tab="qr" data-i18n="tab_qr">QR Code Studio</button>
+          <button class="tab-btn" data-tab="dev" data-i18n="tab_dev">Dev Utilities (JSON, JWT, Regex, Hash)</button>
         </div>
 
         <div class="tab-panel active" id="tab-qr">
           <div class="panel glass-panel split-panel">
             <div class="split-left">
               <div class="field">
-                <label for="qr-type">Tipe Konten</label>
+                <label for="qr-type" data-i18n="qr_type">Content Type</label>
                 <select id="qr-type">
-                  <option value="text">URL / Teks Bebas</option>
-                  <option value="wifi">Jaringan Wi-Fi</option>
-                  <option value="wa">WhatsApp Chat Link</option>
-                  <option value="vcard">vCard Kontak</option>
+                  <option value="text" data-i18n="opt_qr_text">URL / Free Text</option>
+                  <option value="wifi" data-i18n="opt_qr_wifi">Wi-Fi Network</option>
+                  <option value="wa" data-i18n="opt_qr_wa">WhatsApp Chat Link</option>
+                  <option value="vcard" data-i18n="opt_qr_vcard">vCard Contact</option>
                 </select>
               </div>
 
               <div id="qr-text-fields">
                 <div class="field">
-                  <label for="qr-input">URL atau Teks</label>
+                  <label for="qr-input" data-i18n="qr_input_lbl">URL or Text</label>
                   <textarea id="qr-input" rows="4" placeholder="https://github.com/arknmirzy">https://github.com/arknmirzy</textarea>
                 </div>
               </div>
 
               <div id="qr-wifi-fields" style="display:none;">
                 <div class="field">
-                  <label for="qr-wifi-ssid">Nama Wi-Fi (SSID)</label>
+                  <label for="qr-wifi-ssid" data-i18n="qr_wifi_ssid">Wi-Fi Name (SSID)</label>
                   <input type="text" id="qr-wifi-ssid" placeholder="Mirave_WiFi">
                 </div>
                 <div class="field">
@@ -518,33 +523,33 @@
                   <input type="text" id="qr-wifi-pass" placeholder="********">
                 </div>
                 <div class="field">
-                  <label for="qr-wifi-sec">Keamanan</label>
+                  <label for="qr-wifi-sec" data-i18n="qr_wifi_sec">Security</label>
                   <select id="qr-wifi-sec">
                     <option value="WPA">WPA / WPA2 / WPA3</option>
                     <option value="WEP">WEP</option>
-                    <option value="nopass">Tanpa Password</option>
+                    <option value="nopass" data-i18n="opt_nopass">No Password</option>
                   </select>
                 </div>
               </div>
 
               <div id="qr-wa-fields" style="display:none;">
                 <div class="field">
-                  <label for="qr-wa-phone">Nomor WhatsApp (kode negara, tanpa +)</label>
+                  <label for="qr-wa-phone" data-i18n="qr_wa_phone">WhatsApp Number (country code, without +)</label>
                   <input type="text" id="qr-wa-phone" placeholder="6281234567890">
                 </div>
                 <div class="field">
-                  <label for="qr-wa-msg">Pesan Otomatis (opsional)</label>
-                  <input type="text" id="qr-wa-msg" placeholder="Halo, saya ingin bertanya...">
+                  <label for="qr-wa-msg" data-i18n="qr_wa_msg">Auto Message (optional)</label>
+                  <input type="text" id="qr-wa-msg" data-i18n-ph="qr_wa_msg_ph" placeholder="Hi, I would like to ask...">
                 </div>
               </div>
 
               <div id="qr-vcard-fields" style="display:none;">
                 <div class="field">
-                  <label for="qr-vc-name">Nama Lengkap</label>
+                  <label for="qr-vc-name" data-i18n="qr_vc_name">Full Name</label>
                   <input type="text" id="qr-vc-name" placeholder="Mirza">
                 </div>
                 <div class="field">
-                  <label for="qr-vc-phone">No. Telepon</label>
+                  <label for="qr-vc-phone" data-i18n="qr_vc_phone">Phone Number</label>
                   <input type="text" id="qr-vc-phone" placeholder="+6281234567890">
                 </div>
                 <div class="field">
@@ -555,7 +560,7 @@
 
               <div class="form-grid two-col">
                 <div class="field">
-                  <label for="qr-size">Resolusi</label>
+                  <label for="qr-size" data-i18n="qr_size">Resolution</label>
                   <select id="qr-size">
                     <option value="256">256 × 256 px</option>
                     <option value="512" selected>512 × 512 px</option>
@@ -563,7 +568,7 @@
                   </select>
                 </div>
                 <div class="field">
-                  <label for="qr-ec">Koreksi Error</label>
+                  <label for="qr-ec" data-i18n="qr_ec">Error Correction</label>
                   <select id="qr-ec">
                     <option value="L">L (7%)</option>
                     <option value="M" selected>M (15%)</option>
@@ -575,17 +580,17 @@
 
               <div class="form-grid two-col">
                 <div class="field">
-                  <label for="qr-dark">Warna QR</label>
+                  <label for="qr-dark" data-i18n="qr_dark">QR Color</label>
                   <input type="color" id="qr-dark" value="#000000">
                 </div>
                 <div class="field">
-                  <label for="qr-light">Warna Latar</label>
+                  <label for="qr-light" data-i18n="qr_light">Background Color</label>
                   <input type="color" id="qr-light" value="#ffffff">
                 </div>
               </div>
 
               <div class="actions-row">
-                <button class="btn-primary" id="btn-qr-generate">Buat QR Code</button>
+                <button class="btn-primary" id="btn-qr-generate" data-i18n="btn_qr_generate">Generate QR Code</button>
               </div>
             </div>
 
@@ -594,8 +599,8 @@
                 <img id="qr-preview-img" alt="QR Preview">
               </div>
               <div class="actions-row" id="qr-download-actions" style="display:none;">
-                <a class="btn-secondary" id="btn-qr-dl-png" download="mirave-qr.png">Unduh PNG</a>
-                <a class="btn-secondary" id="btn-qr-dl-svg" download="mirave-qr.svg">Unduh SVG</a>
+                <a class="btn-secondary" id="btn-qr-dl-png" download="mirave-qr.png" data-i18n="btn_qr_dl_png">Download PNG</a>
+                <a class="btn-secondary" id="btn-qr-dl-svg" download="mirave-qr.svg" data-i18n="btn_qr_dl_svg">Download SVG</a>
               </div>
             </div>
           </div>
@@ -606,37 +611,37 @@
             <!-- JSON Formatter -->
             <div class="panel glass-panel">
               <div class="panel-title-row">
-                <h3>JSON Formatter &amp; Validator</h3>
-                <span class="mono-badge" id="json-status">Siap</span>
+                <h3 data-i18n="dev_json_title">JSON Formatter &amp; Validator</h3>
+                <span class="mono-badge" id="json-status" data-i18n="dev_ready">Ready</span>
               </div>
               <textarea id="dev-json-input" class="mono-area" rows="6" placeholder='{"app":"Mirave Tools","liquidGlass":true}'></textarea>
               <div class="actions-row">
-                <button class="btn-primary btn-sm" id="btn-json-format">Format</button>
-                <button class="btn-secondary btn-sm" id="btn-json-minify">Minify</button>
-                <button class="btn-secondary btn-sm" id="btn-json-copy">Salin</button>
+                <button class="btn-primary btn-sm" id="btn-json-format" data-i18n="btn_format">Format</button>
+                <button class="btn-secondary btn-sm" id="btn-json-minify" data-i18n="btn_minify">Minify</button>
+                <button class="btn-secondary btn-sm" id="btn-json-copy" data-i18n="btn_copy">Copy</button>
               </div>
             </div>
 
             <!-- Base64 & URL -->
             <div class="panel glass-panel">
               <div class="panel-title-row">
-                <h3>Base64 &amp; URL Codec</h3>
+                <h3 data-i18n="dev_codec_title">Base64 &amp; URL Codec</h3>
               </div>
-              <textarea id="dev-codec-input" class="mono-area" rows="3" placeholder="Masukkan teks atau string terenkode..."></textarea>
+              <textarea id="dev-codec-input" class="mono-area" rows="3" data-i18n-ph="dev_codec_ph" placeholder="Enter text or encoded string..."></textarea>
               <div class="actions-row">
                 <button class="btn-primary btn-sm" id="btn-b64-enc">Base64 Enc</button>
                 <button class="btn-secondary btn-sm" id="btn-b64-dec">Base64 Dec</button>
                 <button class="btn-secondary btn-sm" id="btn-url-enc">URL Enc</button>
                 <button class="btn-secondary btn-sm" id="btn-url-dec">URL Dec</button>
               </div>
-              <textarea id="dev-codec-output" class="mono-area" rows="3" readonly placeholder="Hasil..." style="margin-top:10px;"></textarea>
+              <textarea id="dev-codec-output" class="mono-area" rows="3" readonly data-i18n-ph="dev_output_ph" placeholder="Result..." style="margin-top:10px;"></textarea>
             </div>
 
             <!-- JWT Decoder -->
             <div class="panel glass-panel">
               <div class="panel-title-row">
-                <h3>JWT Decoder</h3>
-                <span class="mono-badge" id="jwt-status">Tempel Token</span>
+                <h3 data-i18n="dev_jwt_title">JWT Decoder</h3>
+                <span class="mono-badge" id="jwt-status" data-i18n="dev_jwt_wait">Paste Token</span>
               </div>
               <textarea id="dev-jwt-input" class="mono-area" rows="3" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."></textarea>
               <div class="hash-outputs">
@@ -648,14 +653,14 @@
             <!-- Regex Tester -->
             <div class="panel glass-panel">
               <div class="panel-title-row">
-                <h3>Regex Tester</h3>
+                <h3 data-i18n="dev_regex_title">Regex Tester</h3>
                 <span class="mono-badge" id="regex-count">0 match</span>
               </div>
               <div class="form-grid two-col" style="margin-top:0;">
-                <input type="text" id="dev-regex-pattern" class="mono-input" placeholder="Pola regex, misal: \b\w+@\w+\.\w+\b">
+                <input type="text" id="dev-regex-pattern" class="mono-input" data-i18n-ph="dev_regex_ph" placeholder="Regex pattern, e.g. \b\w+@\w+\.\w+\b">
                 <input type="text" id="dev-regex-flags" class="mono-input" value="gi" placeholder="Flags (g, i, m)">
               </div>
-              <textarea id="dev-regex-text" class="mono-area" rows="3" placeholder="Teks uji coba..." style="margin-top:10px;"></textarea>
+              <textarea id="dev-regex-text" class="mono-area" rows="3" data-i18n-ph="dev_regex_text_ph" placeholder="Test text..." style="margin-top:10px;"></textarea>
               <div class="hash-outputs">
                 <div class="hash-row"><span>MATCHES</span><code id="regex-matches">-</code></div>
               </div>
@@ -664,10 +669,10 @@
             <!-- Hash & UUID -->
             <div class="panel glass-panel">
               <div class="panel-title-row">
-                <h3>Hash Generator &amp; UUID v4</h3>
+                <h3 data-i18n="dev_hash_title">Hash Generator &amp; UUID v4</h3>
                 <button class="btn-secondary btn-sm" id="btn-gen-uuid">Generate UUID</button>
               </div>
-              <input type="text" id="dev-hash-input" class="mono-input" placeholder="Ketik teks untuk di-hash secara real-time...">
+              <input type="text" id="dev-hash-input" class="mono-input" data-i18n-ph="dev_hash_ph" placeholder="Type text to hash in real time...">
               <div class="hash-outputs">
                 <div class="hash-row"><span>SHA-256</span><code id="hash-sha256">-</code></div>
                 <div class="hash-row"><span>SHA-512</span><code id="hash-sha512">-</code></div>
@@ -679,12 +684,12 @@
             <!-- Timestamp & Color -->
             <div class="panel glass-panel">
               <div class="panel-title-row">
-                <h3>Timestamp &amp; Color Converter</h3>
-                <button class="btn-secondary btn-sm" id="btn-ts-now">Waktu Sekarang</button>
+                <h3 data-i18n="dev_ts_title">Timestamp &amp; Color Converter</h3>
+                <button class="btn-secondary btn-sm" id="btn-ts-now" data-i18n="btn_ts_now">Current Time</button>
               </div>
-              <input type="text" id="dev-ts-input" class="mono-input" placeholder="Unix timestamp (detik/ms) atau ISO string">
+              <input type="text" id="dev-ts-input" class="mono-input" data-i18n-ph="dev_ts_ph" placeholder="Unix timestamp (sec/ms) or ISO string">
               <div class="hash-outputs" style="margin-bottom:12px;">
-                <div class="hash-row"><span>WAKTU LOKAL / ISO</span><code id="ts-output">-</code></div>
+                <div class="hash-row"><span data-i18n="dev_ts_lbl">LOCAL TIME / ISO</span><code id="ts-output">-</code></div>
               </div>
               <div class="color-picker-row">
                 <input type="color" id="dev-color-picker" value="#ffffff">
@@ -702,15 +707,15 @@
       <section class="view" id="view-downloader">
         <div class="page-header">
           <div>
-            <h1>Video &amp; Audio Downloader</h1>
-            <p class="subtitle">Tempel tautan YouTube (atau platform lain jika yt-dlp terpasang) untuk mengunduh MP4 atau Audio.</p>
+            <h1 data-i18n="dl_title">Video &amp; Audio Downloader</h1>
+            <p class="subtitle" data-i18n="dl_sub">Paste a YouTube link (or other platforms if yt-dlp is installed) to download MP4 or Audio.</p>
           </div>
         </div>
 
         <div class="panel glass-panel">
           <div class="url-bar">
             <input type="url" id="dl-url-input" placeholder="https://www.youtube.com/watch?v=...">
-            <button class="btn-primary" id="btn-dl-fetch">Cek Tautan</button>
+            <button class="btn-primary" id="btn-dl-fetch" data-i18n="btn_dl_fetch">Check Link</button>
           </div>
 
           <div class="dl-status" id="dl-status"></div>
@@ -725,7 +730,7 @@
           </div>
 
           <div id="dl-history-wrap" style="display:none;margin-top:20px;">
-            <h4 style="font-size:0.86rem;color:var(--text-secondary);margin-bottom:8px;">Riwayat Sesi</h4>
+            <h4 style="font-size:0.86rem;color:var(--text-secondary);margin-bottom:8px;" data-i18n="dl_history">Session History</h4>
             <ul class="file-list" id="dl-history-list"></ul>
           </div>
         </div>
@@ -736,17 +741,18 @@
   <!-- Connected Devices & QR Modal -->
   <div class="modal-backdrop" id="modal-qr">
     <div class="modal-box glass-panel">
-      <button class="modal-close" id="btn-close-qr" title="Tutup">×</button>
-      <h3>Perangkat Terhubung &amp; QR</h3>
-      <p class="subtitle">Daftar perangkat yang terhubung ke server Mirave Tools via jaringan lokal:</p>
+      <button class="modal-close" id="btn-close-qr" data-i18n-title="modal_close_title" title="Close">×</button>
+      <h3 data-i18n="modal_qr_title">Connected Devices &amp; QR</h3>
+      <p class="subtitle" data-i18n="modal_qr_sub">Devices connected to this Mirave Tools session:</p>
       <ul class="file-list" id="modal-devices-list" style="margin-top:14px;text-align:left;"></ul>
       <div class="qr-modal-img-wrap">
-        <img id="modal-qr-img" alt="QR LAN">
+        <img id="modal-qr-img" alt="QR Code">
       </div>
-      <code class="lan-url-pill" id="modal-lan-url">http://localhost:3030</code>
+      <code class="lan-url-pill" id="modal-lan-url">https://mirave-tools.vercel.app</code>
     </div>
   </div>
 
-  <script src="js/app.js"></script>
+  <script src="js/i18n.js?v=1"></script>
+  <script src="js/app.js?v=2"></script>
 </body>
 </html>
