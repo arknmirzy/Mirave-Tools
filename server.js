@@ -92,7 +92,9 @@ setInterval(() => {
 }, 60_000).unref();
 
 function getClientIp(req) {
-  const raw = (req.socket?.remoteAddress || "127.0.0.1").toString().replace(/^::ffff:/, "");
+  const fwd = IS_VERCEL ? (req.headers["x-forwarded-for"] || req.headers["x-real-ip"] || "") : "";
+  const firstFwd = typeof fwd === "string" ? fwd.split(",")[0].trim() : "";
+  const raw = (firstFwd || req.socket?.remoteAddress || "127.0.0.1").toString().replace(/^::ffff:/, "");
   return raw === "::1" ? "127.0.0.1" : raw;
 }
 
