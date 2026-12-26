@@ -920,6 +920,9 @@ app.get("/api/download/stream", rateLimit(20, 60_000), async (req, res) => {
       res.setHeader("Content-Disposition", `attachment; filename="${cleanName}"`);
       const opt = itag === "bestaudio" ? { filter: "audioonly", quality: "highestaudio" } : { quality: String(itag).replace(/[^0-9]/g, "") || "highest" };
       const stream = await ytdlClient.download(safeUrl, opt);
+      if (typeof stream?.pipe !== "function") {
+        throw new Error("Stream unavailable");
+      }
       stream.on("error", (err) => {
         console.error("ytdl stream error:", err.message);
         if (!res.headersSent) res.status(502).send("Gagal mengunduh stream");

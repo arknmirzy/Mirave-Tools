@@ -99,7 +99,10 @@
     const zone = $(zoneId);
     const input = $(inputId);
     if (!zone || !input) return;
-    zone.addEventListener("click", () => input.click());
+    zone.addEventListener("click", () => {
+      input.value = "";
+      input.click();
+    });
     zone.addEventListener("dragover", (e) => {
       e.preventDefault();
       zone.classList.add("dragover");
@@ -311,16 +314,34 @@
     $("#btn-media-process").disabled = false;
     $("#media-result").style.display = "none";
 
+    const strip = $("#media-meta-strip");
+    if (!serverEngines.ffmpeg) {
+      // Client-side metadata probe on serverless/browser mode
+      const url = URL.createObjectURL(mediaFile);
+      const isVid = mediaFile.type.startsWith("video/");
+      const el = document.createElement(isVid ? "video" : "audio");
+      el.preload = "metadata";
+      el.onloadedmetadata = () => {
+        const pills = [`${formatDuration(el.duration)}`];
+        if (isVid && el.videoWidth && el.videoHeight) pills.push(`${el.videoWidth}×${el.videoHeight}`);
+        strip.innerHTML = pills.map((p) => `<span class="meta-pill">${escapeHtml(p)}</span>`).join("");
+        strip.style.display = "flex";
+        URL.revokeObjectURL(url);
+      };
+      el.onerror = () => URL.revokeObjectURL(url);
+      el.src = url;
+      return;
+    }
+
     const fd = new FormData();
     fd.append("file", mediaFile);
     try {
       const res = await fetch("/api/media/probe", { method: "POST", body: fd });
       const info = await res.json();
       if (res.ok) {
-        const pills = [`Durasi: ${formatDuration(info.duration)}`];
+        const pills = [`${formatDuration(info.duration)}`];
         if (info.video) pills.push(`Video: ${info.video.codec} ${info.video.width}×${info.video.height}`);
         if (info.audio) pills.push(`Audio: ${info.audio.codec} ${info.audio.sampleRate}Hz`);
-        const strip = $("#media-meta-strip");
         strip.innerHTML = pills.map((p) => `<span class="meta-pill">${escapeHtml(p)}</span>`).join("");
         strip.style.display = "flex";
       }
@@ -649,8 +670,12 @@
   });
   $("#btn-pdf-merge")?.addEventListener("click", async () => {
     const btn = $("#btn-pdf-merge");
+    if (!serverEngines.gs) {
+      showResult($("#pdf-merge-result"), { error: "PDF Merge requires running Mirave Tools locally with Ghostscript." });
+      return;
+    }
     btn.disabled = true;
-    btn.textContent = "Menggabungkan...";
+    btn.textContent = t("processing");
     const fd = new FormData();
     pdfMergeFiles.forEach((f) => fd.append("files", f));
     try {
@@ -661,7 +686,7 @@
       showResult($("#pdf-merge-result"), { error: err.message });
     } finally {
       btn.disabled = false;
-      btn.textContent = "Gabungkan PDF";
+      btn.textContent = t("btn_pdf_merge");
     }
   });
 
@@ -676,8 +701,12 @@
   });
   $("#btn-pdf-compress")?.addEventListener("click", async () => {
     const btn = $("#btn-pdf-compress");
+    if (!serverEngines.gs) {
+      showResult($("#pdf-compress-result"), { error: "PDF Compress requires running Mirave Tools locally with Ghostscript." });
+      return;
+    }
     btn.disabled = true;
-    btn.textContent = "Mengompres...";
+    btn.textContent = t("processing");
     const fd = new FormData();
     fd.append("file", pdfCompFile);
     fd.append("level", $("#pdf-compress-level").value);
@@ -689,7 +718,7 @@
       showResult($("#pdf-compress-result"), { error: err.message });
     } finally {
       btn.disabled = false;
-      btn.textContent = "Kompres PDF";
+      btn.textContent = t("btn_pdf_compress");
     }
   });
 
@@ -704,8 +733,12 @@
   });
   $("#btn-pdf-split")?.addEventListener("click", async () => {
     const btn = $("#btn-pdf-split");
+    if (!serverEngines.gs) {
+      showResult($("#pdf-split-result"), { error: "PDF Split requires running Mirave Tools locally with Ghostscript." });
+      return;
+    }
     btn.disabled = true;
-    btn.textContent = "Memisahkan...";
+    btn.textContent = t("processing");
     const fd = new FormData();
     fd.append("file", pdfSplitFile);
     fd.append("pages", $("#pdf-split-pages").value);
@@ -717,7 +750,7 @@
       showResult($("#pdf-split-result"), { error: err.message });
     } finally {
       btn.disabled = false;
-      btn.textContent = "Ekstrak Halaman";
+      btn.textContent = t("btn_pdf_split");
     }
   });
 
@@ -732,8 +765,12 @@
   });
   $("#btn-pdf-rotate")?.addEventListener("click", async () => {
     const btn = $("#btn-pdf-rotate");
+    if (!serverEngines.gs) {
+      showResult($("#pdf-rotate-result"), { error: "PDF Rotate requires running Mirave Tools locally with Ghostscript." });
+      return;
+    }
     btn.disabled = true;
-    btn.textContent = "Memutar...";
+    btn.textContent = t("processing");
     const fd = new FormData();
     fd.append("file", pdfRotateFile);
     fd.append("angle", $("#pdf-rotate-angle").value);
@@ -745,7 +782,7 @@
       showResult($("#pdf-rotate-result"), { error: err.message });
     } finally {
       btn.disabled = false;
-      btn.textContent = "Putar PDF";
+      btn.textContent = t("btn_pdf_rotate");
     }
   });
 
@@ -760,8 +797,12 @@
   });
   $("#btn-pdf-toimg")?.addEventListener("click", async () => {
     const btn = $("#btn-pdf-toimg");
+    if (!serverEngines.pdftoppm) {
+      showResult($("#pdf-toimg-result"), { error: "PDF to PNG requires running Mirave Tools locally with pdftoppm." });
+      return;
+    }
     btn.disabled = true;
-    btn.textContent = "Mengonversi...";
+    btn.textContent = t("processing");
     const fd = new FormData();
     fd.append("file", pdfToImgFile);
     try {
@@ -775,11 +816,11 @@
         box.classList.remove("error");
         box.innerHTML = `
           <div class="result-meta">
-            <strong>${data.pages.length} Halaman PNG Siap</strong>
-            <span>Klik masing-masing halaman untuk mengunduh:</span>
+            <strong>${data.pages.length} PNG Pages Ready</strong>
+            <span>Click each page to download:</span>
           </div>
           <div class="actions-row" style="margin-top:0;">
-            ${data.pages.map((p, i) => `<a class="btn-secondary btn-sm" href="${safeUrl(p.url)}" download="${escapeHtml(p.filename)}">Hal ${i + 1}</a>`).join("")}
+            ${data.pages.map((p, i) => `<a class="btn-secondary btn-sm" href="${safeUrl(p.url)}" download="${escapeHtml(p.filename)}">Page ${i + 1}</a>`).join("")}
           </div>
         `;
       }
@@ -787,7 +828,7 @@
       showResult($("#pdf-toimg-result"), { error: err.message });
     } finally {
       btn.disabled = false;
-      btn.textContent = "Konversi ke PNG";
+      btn.textContent = t("btn_pdf_toimg");
     }
   });
 
@@ -1038,23 +1079,27 @@
   $("#dev-jwt-input")?.addEventListener("input", (e) => {
     const token = e.target.value.trim();
     if (!token) {
-      $("#jwt-status").textContent = "Tempel Token";
+      $("#jwt-status").textContent = t("dev_jwt_wait");
       $("#jwt-header").textContent = "-";
       $("#jwt-payload").textContent = "-";
       return;
     }
     const parts = token.split(".");
     if (parts.length < 2) {
-      $("#jwt-status").textContent = "Format tidak valid";
+      $("#jwt-status").textContent = t("invalid_jwt");
       return;
     }
     try {
-      const decodePart = (p) => JSON.stringify(JSON.parse(decodeURIComponent(escape(atob(p.replace(/-/g, "+").replace(/_/g, "/"))))), null, 2);
+      const decodePart = (p) => {
+        const b64 = p.replace(/-/g, "+").replace(/_/g, "/");
+        const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+        return JSON.stringify(JSON.parse(decodeURIComponent(escape(atob(padded)))), null, 2);
+      };
       $("#jwt-header").textContent = decodePart(parts[0]);
       $("#jwt-payload").textContent = decodePart(parts[1]);
-      $("#jwt-status").textContent = "Terbaca";
+      $("#jwt-status").textContent = "OK";
     } catch {
-      $("#jwt-status").textContent = "Gagal decode";
+      $("#jwt-status").textContent = t("invalid_jwt_body");
     }
   });
 
@@ -1064,17 +1109,22 @@
     const flags = $("#dev-regex-flags").value;
     const text = $("#dev-regex-text").value;
     if (!pat) {
-      $("#regex-count").textContent = "0 match";
+      $("#regex-count").textContent = t("dev_regex_match", { n: 0 });
       $("#regex-matches").textContent = "-";
       return;
     }
     try {
       const re = new RegExp(pat, flags.includes("g") ? flags : `${flags}g`);
-      const matches = Array.from(text.matchAll(re)).map((m) => m[0]);
-      $("#regex-count").textContent = `${matches.length} match`;
-      $("#regex-matches").textContent = matches.length ? matches.slice(0, 20).join("  |  ") : "(tidak ada kecocokan)";
+      const matches = [];
+      let m;
+      while ((m = re.exec(text)) !== null && matches.length < 50) {
+        matches.push(m[0]);
+        if (m[0] === "") re.lastIndex++;
+      }
+      $("#regex-count").textContent = t(matches.length === 1 ? "dev_regex_match" : "dev_regex_matches", { n: matches.length });
+      $("#regex-matches").textContent = matches.length ? matches.slice(0, 20).join("  |  ") : "-";
     } catch (err) {
-      $("#regex-count").textContent = "Regex Error";
+      $("#regex-count").textContent = t("invalid_regex");
       $("#regex-matches").textContent = err.message;
     }
   }
@@ -1122,10 +1172,11 @@
       d = new Date(val);
     }
     if (isNaN(d.getTime())) {
-      $("#ts-output").textContent = "Format tidak valid";
+      $("#ts-output").textContent = t("invalid_format");
       return;
     }
-    $("#ts-output").textContent = `${d.toLocaleString("id-ID")}  •  ${d.toISOString()}  •  ${Math.floor(d.getTime() / 1000)}`;
+    const locale = window.miraveI18n?.getLang() === "id" ? "id-ID" : "en-US";
+    $("#ts-output").textContent = `${d.toLocaleString(locale)}  •  ${d.toISOString()}  •  ${Math.floor(d.getTime() / 1000)}`;
   }
   $("#dev-ts-input")?.addEventListener("input", (e) => updateTimestamp(e.target.value));
   $("#btn-ts-now")?.addEventListener("click", () => {
