@@ -11,6 +11,7 @@ import path from "path";
 import os from "os";
 import crypto from "crypto";
 import net from "net";
+import dns from "dns/promises";
 import { fileURLToPath } from "url";
 
 const execFileAsync = promisify(execFile);
@@ -45,25 +46,36 @@ app.use((_req, res, next) => {
   next();
 });
 
-// Strict Origin / CORS & CSRF protection
+// Hanya terima alamat yang memang milik mesin ini (mencegah DNS rebinding)
+function hostAllowed(req) {
+  if (IS_VERCEL) return true;
+  try {
+    const h = new URL(`http://${req.headers.host || ""}`).hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (h === "localhost" || net.isIP(h) || h.endsWith(".local") || h === os.hostname().toLowerCase()) return true;
+    return (process.env.ALLOWED_HOSTS || "").split(",").map((s) => s.trim().toLowerCase()).includes(h);
+  } catch {
+    return false;
+  }
+}
+
+// Origin harus sama persis dengan alamat server, kecuali didaftarkan di CORS_ORIGINS
 function isAllowedOrigin(origin, req) {
   if (!origin) return true;
+  const extra = (process.env.CORS_ORIGINS || "").split(",").map((s) => s.trim()).filter(Boolean);
+  if (extra.includes(origin)) return true;
   try {
     const u = new URL(origin);
     if (u.protocol !== "http:" && u.protocol !== "https:") return false;
-    const reqHost = (req?.headers?.["x-forwarded-host"] || req?.headers?.host || "").toString().split(",")[0].trim().toLowerCase();
-    if (reqHost && u.host.toLowerCase() === reqHost) return true;
-    const h = u.hostname;
-    if (h === "localhost" || h === "127.0.0.1" || h === "::1") return true;
-    if (/^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h)) return true;
-    const extra = (process.env.CORS_ORIGINS || "").split(",").map((s) => s.trim()).filter(Boolean);
-    return extra.includes(origin);
+    const reqHost = String((IS_VERCEL && req.headers["x-forwarded-host"]) || req.headers.host || "")
+      .split(",")[0].trim().toLowerCase();
+    return u.host.toLowerCase() === reqHost;
   } catch {
     return false;
   }
 }
 
 app.use((req, res, next) => {
+  if (!hostAllowed(req)) return res.status(403).json({ error: "Host tidak diizinkan." });
   const origin = req.headers.origin;
   if (origin && !isAllowedOrigin(origin, req)) {
     return res.status(403).json({ error: "Origin not allowed." });
@@ -72,7 +84,7 @@ app.use((req, res, next) => {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Vary", "Origin");
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Mirave-Pin");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Device-Name, X-Mirave-Pin");
   }
   if (req.method === "OPTIONS") return res.status(204).end();
   if (["POST", "PUT", "DELETE", "PATCH"].includes(req.method)) {
@@ -100,10 +112,12 @@ function getClientIp(req) {
   return raw === "::1" ? "127.0.0.1" : raw;
 }
 
+let limiterCount = 0;
 function rateLimit(maxReqs, windowMs) {
+  const limiterId = ++limiterCount; // satu ember per pembatas, bukan per alamat URL
   return (req, res, next) => {
     const ip = getClientIp(req);
-    const key = `${ip}:${req.baseUrl}${req.path}`;
+    const key = `${ip}:${limiterId}`;
     const now = Date.now();
     let bucket = rateBuckets.get(key);
     if (!bucket || now > bucket.resetAt) {
@@ -118,21 +132,60 @@ function rateLimit(maxReqs, windowMs) {
   };
 }
 
+// PIN opsional (MIRAVE_PIN). Browser memakai cookie sesi; skrip bisa memakai header X-Mirave-Pin.
+const SESSION_COOKIE = "mirave_tools_session";
+const sessionToken = MIRAVE_PIN ? crypto.createHmac("sha256", MIRAVE_PIN).update(SESSION_COOKIE).digest("hex") : "";
+const pinFailures = new Map(); // ip -> { count, resetAt }
+
+function safeEqual(x, y) {
+  const a = Buffer.from(String(x));
+  const b = Buffer.from(String(y));
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+function hasSession(req) {
+  const found = String(req.headers.cookie || "").split(";").map((c) => c.trim()).find((c) => c.startsWith(`${SESSION_COOKIE}=`));
+  return Boolean(found) && safeEqual(found.slice(SESSION_COOKIE.length + 1), sessionToken);
+}
+
+// Maksimal 10 PIN salah per 10 menit untuk tiap alamat IP
+function tryPin(req, pin) {
+  const ip = getClientIp(req);
+  const now = Date.now();
+  let f = pinFailures.get(ip);
+  if (!f || now > f.resetAt) f = { count: 0, resetAt: now + 10 * 60_000 };
+  if (f.count >= 10) return 429;
+  if (safeEqual(pin, MIRAVE_PIN)) return 200;
+  f.count += 1;
+  if (pinFailures.size > 5000) pinFailures.clear();
+  pinFailures.set(ip, f);
+  return 401;
+}
+
 function checkPin(req, res, next) {
-  if (!MIRAVE_PIN) return next();
-  const provided = (req.headers["x-mirave-pin"] || req.query?.pin || "").toString();
-  const a = Buffer.from(provided);
-  const b = Buffer.from(MIRAVE_PIN);
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-    return res.status(401).json({ error: "PIN akses tidak valid atau diperlukan." });
-  }
-  next();
+  if (!MIRAVE_PIN || hasSession(req)) return next();
+  const header = req.headers["x-mirave-pin"];
+  const status = header ? tryPin(req, header) : 401;
+  if (status === 200) return next();
+  res.status(status).json({ error: "PIN akses tidak valid atau diperlukan." });
 }
 
 app.use(express.json({ limit: "2mb" }));
 app.use(express.static(path.join(__dirname, "public"), { dotfiles: "deny" }));
+app.get("/api/session", (req, res) => {
+  res.json({ required: Boolean(MIRAVE_PIN), ok: !MIRAVE_PIN || hasSession(req) });
+});
+app.post("/api/login", express.json({ limit: "1kb" }), (req, res) => {
+  if (!MIRAVE_PIN) return res.json({ ok: true });
+  const status = tryPin(req, String(req.body?.pin ?? ""));
+  if (status !== 200) return res.status(status).json({ error: "PIN salah." });
+  const secure = IS_VERCEL ? "; Secure" : "";
+  res.setHeader("Set-Cookie", `${SESSION_COOKIE}=${sessionToken}; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200${secure}`);
+  res.json({ ok: true });
+});
 app.use(
   "/outputs",
+  checkPin,
   express.static(OUTPUTS_DIR, {
     dotfiles: "deny",
     setHeaders: (res) => {
@@ -141,7 +194,27 @@ app.use(
     },
   })
 );
-app.use("/api", rateLimit(120, 60_000), checkPin);
+app.use("/api", rateLimit(300, 60_000), checkPin);
+
+// Batas total ruang disk agar upload tidak bisa memenuhi penyimpanan
+const MAX_DISK_BYTES = (Number(process.env.MIRAVE_MAX_DISK_GB) || 10) * 1024 ** 3;
+
+function diskUsed() {
+  let total = 0;
+  for (const dir of [UPLOADS_DIR, OUTPUTS_DIR]) {
+    try {
+      for (const name of fs.readdirSync(dir)) total += fs.statSync(path.join(dir, name)).size;
+    } catch {}
+  }
+  return total;
+}
+
+function checkDisk(req, res, next) {
+  if (diskUsed() + (Number(req.headers["content-length"]) || 0) > MAX_DISK_BYTES) {
+    return res.status(413).json({ error: "Penyimpanan penuh. Hapus file lama dulu." });
+  }
+  next();
+}
 
 // Track active connected devices per room (or LAN locally)
 const connectedDevices = new Map();
@@ -198,7 +271,7 @@ const SAFE_MEDIA_EXTS = new Set([".mp3", ".flac", ".wav", ".aac", ".m4a", ".ogg"
 const SAFE_PDF_EXTS = new Set([".pdf"]);
 
 function isPrivateOrLocalHost(hostname) {
-  const h = (hostname || "").toLowerCase().replace(/^\[|\]$/g, "");
+  const h = (hostname || "").toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
   if (!h || h === "localhost" || h.endsWith(".local") || h.endsWith(".internal")) return true;
   const ipVer = net.isIP(h);
   if (ipVer === 4) {
@@ -231,6 +304,17 @@ function validateExternalMediaUrl(rawUrl) {
   }
 }
 
+// Nama domain bisa menunjuk ke IP lokal, jadi alamat hasil DNS ikut diperiksa
+async function resolvesToPublic(url) {
+  try {
+    const host = new URL(url).hostname.replace(/^\[|\]$/g, "");
+    const found = await dns.lookup(host, { all: true });
+    return found.length > 0 && found.every((a) => !isPrivateOrLocalHost(a.address));
+  } catch {
+    return false;
+  }
+}
+
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, UPLOADS_DIR),
   filename: (_req, file, cb) => {
@@ -244,6 +328,26 @@ const upload = multer({
   storage,
   limits: { fileSize: 500 * 1024 * 1024 }, // 500 MB max local file
 });
+
+// Tolak file teks yang menyamar (playlist, SVG, MVG, PostScript) dan .pdf yang bukan PDF
+function looksDisguised(file) {
+  const head = Buffer.alloc(1024);
+  const fd = fs.openSync(file.path, "r");
+  const n = fs.readSync(fd, head, 0, head.length, 0);
+  fs.closeSync(fd);
+  const text = head.subarray(0, n).toString("latin1");
+  if (path.extname(file.originalname || "").toLowerCase() === ".pdf") return !text.includes("%PDF-");
+  return /^(\xef\xbb\xbf)?\s*(<|#EXTM3U|ffconcat|push |viewbox |%!)/i.test(text);
+}
+
+function checkContent(req, res, next) {
+  const files = req.files || (req.file ? [req.file] : []);
+  if (files.some(looksDisguised)) {
+    for (const f of files) fs.rmSync(f.path, { force: true });
+    return res.status(400).json({ error: "Isi file tidak sesuai dengan formatnya." });
+  }
+  next();
+}
 
 // Cleanup temp files older than 60 minutes
 setInterval(() => {
@@ -346,7 +450,7 @@ app.get("/api/devices", (req, res) => {
 // ---------------------------------------------------------------------------
 // 1. MEDIA & AUDIO/VIDEO TOOLS (FFmpeg + FFprobe)
 // ---------------------------------------------------------------------------
-app.post("/api/media/probe", upload.single("file"), async (req, res) => {
+app.post("/api/media/probe", checkDisk, upload.single("file"), checkContent, async (req, res) => {
   if (!req.file) return res.status(400).json({ error: "File tidak ditemukan." });
   const ext = path.extname(req.file.originalname || "").toLowerCase();
   if (!SAFE_MEDIA_EXTS.has(ext)) {
@@ -386,7 +490,7 @@ app.post("/api/media/probe", upload.single("file"), async (req, res) => {
   }
 });
 
-app.post("/api/media/process", rateLimit(20, 60_000), upload.single("file"), async (req, res) => {
+app.post("/api/media/process", rateLimit(20, 60_000), checkDisk, upload.single("file"), checkContent, async (req, res) => {
   if (!req.file) return res.status(400).json({ error: "File tidak ditemukan." });
   const ext = path.extname(req.file.originalname || "").toLowerCase();
   if (!SAFE_MEDIA_EXTS.has(ext)) {
@@ -494,7 +598,7 @@ app.post("/api/media/process", rateLimit(20, 60_000), upload.single("file"), asy
 // ---------------------------------------------------------------------------
 // 2. IMAGE TOOLS (ImageMagick - Supports Batch, Rotate, Flip, Filters)
 // ---------------------------------------------------------------------------
-app.post("/api/image/process", rateLimit(30, 60_000), upload.array("files", 20), async (req, res) => {
+app.post("/api/image/process", rateLimit(30, 60_000), checkDisk, upload.array("files", 20), checkContent, async (req, res) => {
   const files = req.files || [];
   if (files.length === 0) return res.status(400).json({ error: "Gambar tidak ditemukan." });
   for (const file of files) {
@@ -566,7 +670,7 @@ function hasValidExt(files, allowedSet) {
   return files.every((f) => allowedSet.has(path.extname(f.originalname || "").toLowerCase()));
 }
 
-app.post("/api/pdf/merge", rateLimit(20, 60_000), upload.array("files", 25), async (req, res) => {
+app.post("/api/pdf/merge", rateLimit(20, 60_000), checkDisk, upload.array("files", 25), checkContent, async (req, res) => {
   const files = req.files || [];
   if (files.length < 2) {
     removeFiles(files.map((f) => f.path));
@@ -611,7 +715,7 @@ app.post("/api/pdf/merge", rateLimit(20, 60_000), upload.array("files", 25), asy
   }
 });
 
-app.post("/api/pdf/compress", rateLimit(20, 60_000), upload.single("file"), async (req, res) => {
+app.post("/api/pdf/compress", rateLimit(20, 60_000), checkDisk, upload.single("file"), checkContent, async (req, res) => {
   if (!req.file) return res.status(400).json({ error: "File PDF tidak ditemukan." });
   if (!hasValidExt([req.file], SAFE_PDF_EXTS)) {
     removeFiles([req.file.path]);
@@ -656,7 +760,7 @@ app.post("/api/pdf/compress", rateLimit(20, 60_000), upload.single("file"), asyn
   }
 });
 
-app.post("/api/pdf/split", rateLimit(20, 60_000), upload.single("file"), async (req, res) => {
+app.post("/api/pdf/split", rateLimit(20, 60_000), checkDisk, upload.single("file"), checkContent, async (req, res) => {
   if (!req.file) return res.status(400).json({ error: "File PDF tidak ditemukan." });
   if (!hasValidExt([req.file], SAFE_PDF_EXTS)) {
     removeFiles([req.file.path]);
@@ -702,7 +806,7 @@ app.post("/api/pdf/split", rateLimit(20, 60_000), upload.single("file"), async (
   }
 });
 
-app.post("/api/pdf/to-images", rateLimit(20, 60_000), upload.single("file"), async (req, res) => {
+app.post("/api/pdf/to-images", rateLimit(20, 60_000), checkDisk, upload.single("file"), checkContent, async (req, res) => {
   if (!req.file) return res.status(400).json({ error: "File PDF tidak ditemukan." });
   if (!hasValidExt([req.file], SAFE_PDF_EXTS)) {
     removeFiles([req.file.path]);
@@ -728,7 +832,7 @@ app.post("/api/pdf/to-images", rateLimit(20, 60_000), upload.single("file"), asy
   }
 });
 
-app.post("/api/pdf/from-images", rateLimit(20, 60_000), upload.array("files", 30), async (req, res) => {
+app.post("/api/pdf/from-images", rateLimit(20, 60_000), checkDisk, upload.array("files", 30), checkContent, async (req, res) => {
   const files = req.files || [];
   if (files.length === 0) return res.status(400).json({ error: "Pilih minimal 1 gambar." });
   if (!hasValidExt(files, SAFE_IMAGE_EXTS)) {
@@ -758,7 +862,7 @@ app.post("/api/pdf/from-images", rateLimit(20, 60_000), upload.array("files", 30
   }
 });
 
-app.post("/api/pdf/rotate", rateLimit(20, 60_000), upload.single("file"), async (req, res) => {
+app.post("/api/pdf/rotate", rateLimit(20, 60_000), checkDisk, upload.single("file"), checkContent, async (req, res) => {
   if (!req.file) return res.status(400).json({ error: "File PDF tidak ditemukan." });
   if (!hasValidExt([req.file], SAFE_PDF_EXTS)) {
     removeFiles([req.file.path]);
@@ -837,7 +941,7 @@ app.post("/api/util/qr", async (req, res) => {
 // ---------------------------------------------------------------------------
 app.post("/api/download/info", rateLimit(30, 60_000), async (req, res) => {
   const safeUrl = validateExternalMediaUrl(req.body?.url);
-  if (!safeUrl) {
+  if (!safeUrl || !(await resolvesToPublic(safeUrl))) {
     return res.status(400).json({ error: "URL media tidak valid atau tidak diizinkan." });
   }
 
@@ -912,7 +1016,7 @@ app.post("/api/download/info", rateLimit(30, 60_000), async (req, res) => {
 app.get("/api/download/stream", rateLimit(20, 60_000), async (req, res) => {
   const { url = "", itag = "bestaudio", title = "mirave-media", ext = "mp4" } = req.query;
   const safeUrl = validateExternalMediaUrl(String(url));
-  if (!safeUrl) return res.status(400).send("URL tidak valid atau tidak diizinkan");
+  if (!safeUrl || !(await resolvesToPublic(safeUrl))) return res.status(400).send("URL tidak valid atau tidak diizinkan");
   const cleanName = `${safeBaseName(String(title))}.${ext === "mp3" || ext === "m4a" ? ext : "mp4"}`;
 
   if (isYouTubeUrl(safeUrl) && !String(itag).startsWith("ytdlp-")) {
