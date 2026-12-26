@@ -223,6 +223,7 @@ function validateExternalMediaUrl(rawUrl) {
   try {
     const u = new URL(trimmed);
     if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    if (u.username || u.password) return null;
     if (isPrivateOrLocalHost(u.hostname)) return null;
     return u.toString();
   } catch {
