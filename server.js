@@ -1,9 +1,9 @@
 import express from "express";
 import multer from "multer";
 import QRCode from "qrcode";
-import { createRequire } from "module";
-const require = createRequire(import.meta.url);
-const ytdl = require("@distube/ytdl-core");
+import { Ytdl } from "@distube/ytdl-core";
+const ytdlClient = new Ytdl();
+const isYouTubeUrl = (u = "") => /(?:youtube\.com\/(?:watch|shorts|embed|live)|youtu\.be\/)/i.test(String(u));
 import { execFile, spawn } from "child_process";
 import { promisify } from "util";
 import fs from "fs";
@@ -815,14 +815,14 @@ app.post("/api/download/info", rateLimit(30, 60_000), async (req, res) => {
     return res.status(400).json({ error: "URL media tidak valid atau tidak diizinkan." });
   }
 
-  if (ytdl.validateURL(safeUrl)) {
+  if (isYouTubeUrl(safeUrl)) {
     try {
-      const info = await ytdl.getInfo(safeUrl);
+      const info = await ytdlClient.getInfo(safeUrl);
       const vd = info.videoDetails;
       const thumbs = vd.thumbnails || [];
       const thumb = thumbs[thumbs.length - 1]?.url || "";
       const formats = [];
-      const muxed = ytdl.filterFormats(info.formats, "audioandvideo");
+      const muxed = (info.formats || []).filter((f) => f.hasVideo && f.hasAudio);
       const seenQ = new Set();
       for (const f of muxed) {
         if (f.qualityLabel && !seenQ.has(f.qualityLabel)) {
@@ -889,11 +889,11 @@ app.get("/api/download/stream", rateLimit(20, 60_000), async (req, res) => {
   if (!safeUrl) return res.status(400).send("URL tidak valid atau tidak diizinkan");
   const cleanName = `${safeBaseName(String(title))}.${ext === "mp3" || ext === "m4a" ? ext : "mp4"}`;
 
-  if (ytdl.validateURL(safeUrl) && !String(itag).startsWith("ytdlp-")) {
+  if (isYouTubeUrl(safeUrl) && !String(itag).startsWith("ytdlp-")) {
     try {
       res.setHeader("Content-Disposition", `attachment; filename="${cleanName}"`);
       const opt = itag === "bestaudio" ? { filter: "audioonly", quality: "highestaudio" } : { quality: String(itag).replace(/[^0-9]/g, "") || "highest" };
-      const stream = ytdl(safeUrl, opt);
+      const stream = await ytdlClient.download(safeUrl, opt);
       stream.on("error", (err) => {
         console.error("ytdl stream error:", err.message);
         if (!res.headersSent) res.status(502).send("Gagal mengunduh stream");
