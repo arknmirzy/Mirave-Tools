@@ -169,12 +169,13 @@ app.use((req, _res, next) => {
   next();
 });
 
-function getActiveDevices() {
+function getActiveDevices(filterIp = null) {
   const cutoff = Date.now() - 3 * 60 * 1000;
   for (const [k, v] of connectedDevices.entries()) {
     if (v.lastSeen < cutoff) connectedDevices.delete(k);
   }
-  return Array.from(connectedDevices.values()).sort((a, b) => b.lastSeen - a.lastSeen);
+  const list = Array.from(connectedDevices.values()).filter((v) => !filterIp || v.ip === filterIp);
+  return list.sort((a, b) => b.lastSeen - a.lastSeen);
 }
 
 const SAFE_IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tiff", ".tif", ".avif", ".heic", ".ico"]);
@@ -282,7 +283,7 @@ function removeFiles(files = []) {
 // ---------------------------------------------------------------------------
 // Health & LAN QR
 // ---------------------------------------------------------------------------
-app.get("/api/health", async (_req, res) => {
+app.get("/api/health", async (req, res) => {
   const [ffmpeg, ffprobe, magick, gs, pdftoppm, ytdlp] = await Promise.all([
     hasBinary("ffmpeg"),
     hasBinary("ffprobe"),
@@ -292,7 +293,8 @@ app.get("/api/health", async (_req, res) => {
     hasBinary("yt-dlp"),
   ]);
   const lanIp = getLocalIP();
-  const lanUrl = `http://${lanIp}:${PORT}`;
+  const host = req.headers.host || "";
+  const lanUrl = IS_VERCEL && host ? `https://${host}` : `http://${lanIp}:${PORT}`;
   const qrDataUrl = await QRCode.toDataURL(lanUrl, {
     margin: 2,
     width: 240,
@@ -303,7 +305,7 @@ app.get("/api/health", async (_req, res) => {
     ok: true,
     lanUrl,
     qrDataUrl,
-    devices: getActiveDevices(),
+    devices: getActiveDevices(IS_VERCEL ? getClientIp(req) : null),
     engines: {
       ffmpeg,
       ffprobe,
@@ -316,8 +318,8 @@ app.get("/api/health", async (_req, res) => {
   });
 });
 
-app.get("/api/devices", (_req, res) => {
-  res.json({ ok: true, devices: getActiveDevices() });
+app.get("/api/devices", (req, res) => {
+  res.json({ ok: true, devices: getActiveDevices(IS_VERCEL ? getClientIp(req) : null) });
 });
 
 // ---------------------------------------------------------------------------
