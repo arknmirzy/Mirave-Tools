@@ -75,7 +75,7 @@ function isAllowedOrigin(origin, req) {
 }
 
 app.use((req, res, next) => {
-  if (!hostAllowed(req)) return res.status(403).json({ error: "Host tidak diizinkan." });
+  if (!hostAllowed(req)) return res.status(403).json({ error: "Host not allowed." });
   const origin = req.headers.origin;
   if (origin && !isAllowedOrigin(origin, req)) {
     return res.status(403).json({ error: "Origin not allowed." });
@@ -90,7 +90,7 @@ app.use((req, res, next) => {
   if (["POST", "PUT", "DELETE", "PATCH"].includes(req.method)) {
     const fetchSite = req.headers["sec-fetch-site"];
     if (fetchSite === "cross-site" && !origin) {
-      return res.status(403).json({ error: "Cross-site request ditolak." });
+      return res.status(403).json({ error: "Cross-site request blocked." });
     }
   }
   next();
@@ -126,7 +126,7 @@ function rateLimit(maxReqs, windowMs) {
     }
     bucket.count += 1;
     if (bucket.count > maxReqs) {
-      return res.status(429).json({ error: "Terlalu banyak permintaan, coba lagi sebentar." });
+      return res.status(429).json({ error: "Too many requests, try again shortly." });
     }
     next();
   };
@@ -137,7 +137,11 @@ const SESSION_COOKIE = "mirave_tools_session";
 
 function loadSecret() {
   if (process.env.MIRAVE_SECRET) return process.env.MIRAVE_SECRET;
-  if (IS_VERCEL) return crypto.randomBytes(32).toString("hex"); // tanpa MIRAVE_SECRET sesi mudah hilang
+  // Di Vercel tiap instance harus memakai kunci yang sama, kalau tidak sesi hilang saat refresh
+  if (IS_VERCEL) {
+    const seed = `${process.env.VERCEL_PROJECT_ID || ""}:${process.env.VERCEL_DEPLOYMENT_ID || process.env.VERCEL_URL || ""}`;
+    return crypto.createHash("sha256").update(`mirave:${seed}`).digest("hex");
+  }
   const file = path.join(__dirname, ".mirave-secret");
   try {
     return fs.readFileSync(file, "utf8").trim();
@@ -182,7 +186,7 @@ function tooManyAttempts(req) {
 
 function requireRoom(req, res, next) {
   if (sessionRoom(req)) return next();
-  res.status(401).json({ error: "Masukkan PIN dulu." });
+  res.status(401).json({ error: "Enter your PIN first." });
 }
 
 function setSessionCookie(res, value, maxAge) {
@@ -196,7 +200,7 @@ app.use(express.static(path.join(__dirname, "public"), { dotfiles: "deny" }));
 const outputOwner = new Map(); // nama file -> ruang
 function ownOutput(req, res, next) {
   const room = sessionRoom(req);
-  if (!room) return res.status(401).json({ error: "Masukkan PIN dulu." });
+  if (!room) return res.status(401).json({ error: "Enter your PIN first." });
   if (outputOwner.get(req.path.slice(1)) !== room) return res.status(404).end();
   next();
 }
@@ -204,16 +208,52 @@ function ownOutput(req, res, next) {
 app.get("/api/session", (req, res) => {
   res.json({ ok: Boolean(sessionRoom(req)), access: Boolean(MIRAVE_PIN) });
 });
-app.post("/api/login", express.json({ limit: "1kb" }), (req, res) => {
-  if (tooManyAttempts(req)) return res.status(429).json({ error: "Terlalu banyak percobaan. Tunggu 10 menit." });
+// Daftar ruang yang sudah dibuat. Di Vercel tidak ada penyimpanan tetap, jadi tidak diperiksa.
+const ROOMS_FILE = path.join(__dirname, ".mirave-rooms.json");
+function readRooms() {
+  try {
+    return new Set(JSON.parse(fs.readFileSync(ROOMS_FILE, "utf8")));
+  } catch {
+    return new Set();
+  }
+}
+const roomExists = (room) => readRooms().has(room);
+
+function checkPinRequest(req, res) {
+  if (tooManyAttempts(req)) {
+    res.status(429).json({ error: "Too many attempts. Wait 10 minutes." });
+    return "";
+  }
   const pin = String(req.body?.pin ?? "");
   if (MIRAVE_PIN && !safeEqual(req.body?.access ?? "", MIRAVE_PIN)) {
-    return res.status(401).json({ error: "Kode akses server salah." });
+    res.status(401).json({ error: "Wrong server access code." });
+    return "";
   }
   if (pin.length < 6 || pin.length > 64 || weakPin(pin)) {
-    return res.status(400).json({ error: "PIN minimal 6 karakter dan jangan berurutan atau sama semua." });
+    res.status(400).json({ error: "PIN needs at least 6 characters and can't be a sequence or one repeated character." });
+    return "";
   }
-  const room = crypto.scryptSync(pin, SERVER_SECRET, 16).toString("hex");
+  return crypto.scryptSync(pin, SERVER_SECRET, 16).toString("hex");
+}
+
+app.post("/api/register", express.json({ limit: "1kb" }), (req, res) => {
+  const room = checkPinRequest(req, res);
+  if (!room) return;
+  if (!IS_VERCEL) {
+    if (roomExists(room)) return res.status(409).json({ error: "This PIN is already in use. Pick another one or sign in." });
+    const rooms = readRooms().add(room);
+    if (rooms.size > 1000) return res.status(429).json({ error: "Too many PINs on this server." });
+    fs.writeFileSync(ROOMS_FILE, JSON.stringify([...rooms]), { mode: 0o600 });
+  }
+  res.json({ ok: true });
+});
+
+app.post("/api/login", express.json({ limit: "1kb" }), (req, res) => {
+  const room = checkPinRequest(req, res);
+  if (!room) return;
+  if (!IS_VERCEL && !roomExists(room)) {
+    return res.status(404).json({ error: "PIN not found. Create it first." });
+  }
   setSessionCookie(res, `${room}.${sign(room)}`, 30 * 24 * 3600);
   res.json({ ok: true });
 });
@@ -260,7 +300,7 @@ function diskUsed() {
 
 function checkDisk(req, res, next) {
   if (diskUsed() + (Number(req.headers["content-length"]) || 0) > MAX_DISK_BYTES) {
-    return res.status(413).json({ error: "Penyimpanan penuh. Hapus file lama dulu." });
+    return res.status(413).json({ error: "Storage is full. Delete old files first." });
   }
   next();
 }
@@ -389,7 +429,7 @@ function checkContent(req, res, next) {
   const files = req.files || (req.file ? [req.file] : []);
   if (files.some(looksDisguised)) {
     for (const f of files) fs.rmSync(f.path, { force: true });
-    return res.status(400).json({ error: "Isi file tidak sesuai dengan formatnya." });
+    return res.status(400).json({ error: "File content doesn't match its format." });
   }
   next();
 }
@@ -496,11 +536,11 @@ app.get("/api/devices", (req, res) => {
 // 1. MEDIA & AUDIO/VIDEO TOOLS (FFmpeg + FFprobe)
 // ---------------------------------------------------------------------------
 app.post("/api/media/probe", checkDisk, upload.single("file"), checkContent, async (req, res) => {
-  if (!req.file) return res.status(400).json({ error: "File tidak ditemukan." });
+  if (!req.file) return res.status(400).json({ error: "File not found." });
   const ext = path.extname(req.file.originalname || "").toLowerCase();
   if (!SAFE_MEDIA_EXTS.has(ext)) {
     removeFiles([req.file.path]);
-    return res.status(400).json({ error: "Format file media tidak didukung." });
+    return res.status(400).json({ error: "Unsupported media format." });
   }
   try {
     const { stdout } = await execFileAsync("ffprobe", [
@@ -529,18 +569,18 @@ app.post("/api/media/probe", checkDisk, upload.single("file"), checkContent, asy
     });
   } catch (err) {
     console.error("ffprobe error:", err.message);
-    res.status(500).json({ error: "Gagal membaca metadata media." });
+    res.status(500).json({ error: "Could not read media metadata." });
   } finally {
     removeFiles([req.file.path]);
   }
 });
 
 app.post("/api/media/process", rateLimit(20, 60_000), checkDisk, upload.single("file"), checkContent, async (req, res) => {
-  if (!req.file) return res.status(400).json({ error: "File tidak ditemukan." });
+  if (!req.file) return res.status(400).json({ error: "File not found." });
   const ext = path.extname(req.file.originalname || "").toLowerCase();
   if (!SAFE_MEDIA_EXTS.has(ext)) {
     removeFiles([req.file.path]);
-    return res.status(400).json({ error: "Format file media tidak didukung." });
+    return res.status(400).json({ error: "Unsupported media format." });
   }
   const {
     format = "mp3",
@@ -634,7 +674,7 @@ app.post("/api/media/process", rateLimit(20, 60_000), checkDisk, upload.single("
   } catch (err) {
     console.error("ffmpeg error:", err.stderr || err.message);
     removeFiles([outPath]);
-    res.status(500).json({ error: "FFmpeg gagal memproses file media." });
+    res.status(500).json({ error: "FFmpeg could not process the media file." });
   } finally {
     removeFiles([req.file.path]);
   }
@@ -645,12 +685,12 @@ app.post("/api/media/process", rateLimit(20, 60_000), checkDisk, upload.single("
 // ---------------------------------------------------------------------------
 app.post("/api/image/process", rateLimit(30, 60_000), checkDisk, upload.array("files", 20), checkContent, async (req, res) => {
   const files = req.files || [];
-  if (files.length === 0) return res.status(400).json({ error: "Gambar tidak ditemukan." });
+  if (files.length === 0) return res.status(400).json({ error: "Image not found." });
   for (const file of files) {
     const ext = path.extname(file.originalname || "").toLowerCase();
     if (!SAFE_IMAGE_EXTS.has(ext)) {
       removeFiles(files.map((f) => f.path));
-      return res.status(400).json({ error: "Format gambar tidak didukung atau tidak diizinkan." });
+      return res.status(400).json({ error: "Unsupported image format." });
     }
   }
   const {
@@ -702,7 +742,7 @@ app.post("/api/image/process", rateLimit(30, 60_000), checkDisk, upload.array("f
     res.json({ ok: true, results, ...results[0] });
   } catch (err) {
     console.error("magick error:", err.stderr || err.message);
-    res.status(500).json({ error: "Gagal memproses gambar." });
+    res.status(500).json({ error: "Could not process the image." });
   } finally {
     removeFiles(files.map((f) => f.path));
   }
@@ -719,11 +759,11 @@ app.post("/api/pdf/merge", rateLimit(20, 60_000), checkDisk, upload.array("files
   const files = req.files || [];
   if (files.length < 2) {
     removeFiles(files.map((f) => f.path));
-    return res.status(400).json({ error: "Pilih minimal 2 file PDF untuk digabungkan." });
+    return res.status(400).json({ error: "Pick at least 2 PDF files to merge." });
   }
   if (!hasValidExt(files, SAFE_PDF_EXTS)) {
     removeFiles(files.map((f) => f.path));
-    return res.status(400).json({ error: "Semua file harus berformat .pdf." });
+    return res.status(400).json({ error: "All files must be .pdf." });
   }
   const outName = `merged-${crypto.randomBytes(4).toString("hex")}.pdf`;
   const outPath = path.join(OUTPUTS_DIR, outName);
@@ -754,17 +794,17 @@ app.post("/api/pdf/merge", rateLimit(20, 60_000), checkDisk, upload.array("files
   } catch (err) {
     console.error("gs merge error:", err.stderr || err.message);
     removeFiles([outPath]);
-    res.status(500).json({ error: "Gagal menggabungkan PDF." });
+    res.status(500).json({ error: "Could not merge the PDFs." });
   } finally {
     removeFiles(files.map((f) => f.path));
   }
 });
 
 app.post("/api/pdf/compress", rateLimit(20, 60_000), checkDisk, upload.single("file"), checkContent, async (req, res) => {
-  if (!req.file) return res.status(400).json({ error: "File PDF tidak ditemukan." });
+  if (!req.file) return res.status(400).json({ error: "PDF file not found." });
   if (!hasValidExt([req.file], SAFE_PDF_EXTS)) {
     removeFiles([req.file.path]);
-    return res.status(400).json({ error: "File harus berformat .pdf." });
+    return res.status(400).json({ error: "File must be a .pdf." });
   }
   const level = req.body.level || "ebook";
   const presetMap = { screen: "/screen", ebook: "/ebook", printer: "/printer" };
@@ -799,22 +839,22 @@ app.post("/api/pdf/compress", rateLimit(20, 60_000), checkDisk, upload.single("f
   } catch (err) {
     console.error("gs compress error:", err.stderr || err.message);
     removeFiles([outPath]);
-    res.status(500).json({ error: "Gagal mengompres PDF." });
+    res.status(500).json({ error: "Could not compress the PDF." });
   } finally {
     removeFiles([req.file.path]);
   }
 });
 
 app.post("/api/pdf/split", rateLimit(20, 60_000), checkDisk, upload.single("file"), checkContent, async (req, res) => {
-  if (!req.file) return res.status(400).json({ error: "File PDF tidak ditemukan." });
+  if (!req.file) return res.status(400).json({ error: "PDF file not found." });
   if (!hasValidExt([req.file], SAFE_PDF_EXTS)) {
     removeFiles([req.file.path]);
-    return res.status(400).json({ error: "File harus berformat .pdf." });
+    return res.status(400).json({ error: "File must be a .pdf." });
   }
   const pages = (req.body.pages || "1").replace(/\s+/g, "");
   if (!/^[0-9,-]+$/.test(pages) || pages.length > 64) {
     removeFiles([req.file.path]);
-    return res.status(400).json({ error: "Format halaman tidak valid. Contoh: 1-3 atau 1,3,5" });
+    return res.status(400).json({ error: "Invalid page range. Example: 1-3 or 1,3,5" });
   }
   const outName = `${safeBaseName(req.file.originalname)}-p${pages.replace(/,/g, "_")}-${crypto.randomBytes(2).toString("hex")}.pdf`;
   const outPath = path.join(OUTPUTS_DIR, outName);
@@ -845,17 +885,17 @@ app.post("/api/pdf/split", rateLimit(20, 60_000), checkDisk, upload.single("file
   } catch (err) {
     console.error("gs split error:", err.stderr || err.message);
     removeFiles([outPath]);
-    res.status(500).json({ error: "Gagal memisahkan PDF." });
+    res.status(500).json({ error: "Could not split the PDF." });
   } finally {
     removeFiles([req.file.path]);
   }
 });
 
 app.post("/api/pdf/to-images", rateLimit(20, 60_000), checkDisk, upload.single("file"), checkContent, async (req, res) => {
-  if (!req.file) return res.status(400).json({ error: "File PDF tidak ditemukan." });
+  if (!req.file) return res.status(400).json({ error: "PDF file not found." });
   if (!hasValidExt([req.file], SAFE_PDF_EXTS)) {
     removeFiles([req.file.path]);
-    return res.status(400).json({ error: "File harus berformat .pdf." });
+    return res.status(400).json({ error: "File must be a .pdf." });
   }
   const prefix = `pdfpage-${crypto.randomBytes(4).toString("hex")}`;
   const outPrefix = path.join(OUTPUTS_DIR, prefix);
@@ -871,7 +911,7 @@ app.post("/api/pdf/to-images", rateLimit(20, 60_000), checkDisk, upload.single("
     });
   } catch (err) {
     console.error("pdftoppm error:", err.stderr || err.message);
-    res.status(500).json({ error: "Gagal mengonversi PDF ke PNG." });
+    res.status(500).json({ error: "Could not convert the PDF to PNG." });
   } finally {
     removeFiles([req.file.path]);
   }
@@ -879,10 +919,10 @@ app.post("/api/pdf/to-images", rateLimit(20, 60_000), checkDisk, upload.single("
 
 app.post("/api/pdf/from-images", rateLimit(20, 60_000), checkDisk, upload.array("files", 30), checkContent, async (req, res) => {
   const files = req.files || [];
-  if (files.length === 0) return res.status(400).json({ error: "Pilih minimal 1 gambar." });
+  if (files.length === 0) return res.status(400).json({ error: "Pick at least 1 image." });
   if (!hasValidExt(files, SAFE_IMAGE_EXTS)) {
     removeFiles(files.map((f) => f.path));
-    return res.status(400).json({ error: "Format gambar tidak didukung atau tidak diizinkan." });
+    return res.status(400).json({ error: "Unsupported image format." });
   }
   const outName = `images-to-pdf-${crypto.randomBytes(4).toString("hex")}.pdf`;
   const outPath = path.join(OUTPUTS_DIR, outName);
@@ -901,17 +941,17 @@ app.post("/api/pdf/from-images", rateLimit(20, 60_000), checkDisk, upload.array(
   } catch (err) {
     console.error("magick img2pdf error:", err.stderr || err.message);
     removeFiles([outPath]);
-    res.status(500).json({ error: "Gagal membuat PDF dari gambar." });
+    res.status(500).json({ error: "Could not create a PDF from the images." });
   } finally {
     removeFiles(files.map((f) => f.path));
   }
 });
 
 app.post("/api/pdf/rotate", rateLimit(20, 60_000), checkDisk, upload.single("file"), checkContent, async (req, res) => {
-  if (!req.file) return res.status(400).json({ error: "File PDF tidak ditemukan." });
+  if (!req.file) return res.status(400).json({ error: "PDF file not found." });
   if (!hasValidExt([req.file], SAFE_PDF_EXTS)) {
     removeFiles([req.file.path]);
-    return res.status(400).json({ error: "File harus berformat .pdf." });
+    return res.status(400).json({ error: "File must be a .pdf." });
   }
   const deg = parseInt(req.body.angle || "90", 10);
   const angle = [90, 180, 270].includes(deg) ? deg : 90;
@@ -948,7 +988,7 @@ app.post("/api/pdf/rotate", rateLimit(20, 60_000), checkDisk, upload.single("fil
   } catch (err) {
     console.error("gs rotate error:", err.stderr || err.message);
     removeFiles([outPath]);
-    res.status(500).json({ error: "Gagal memutar PDF." });
+    res.status(500).json({ error: "Could not rotate the PDF." });
   } finally {
     removeFiles([req.file.path]);
   }
@@ -987,7 +1027,7 @@ app.post("/api/util/qr", async (req, res) => {
 app.post("/api/download/info", rateLimit(30, 60_000), async (req, res) => {
   const safeUrl = validateExternalMediaUrl(req.body?.url);
   if (!safeUrl || !(await resolvesToPublic(safeUrl))) {
-    return res.status(400).json({ error: "URL media tidak valid atau tidak diizinkan." });
+    return res.status(400).json({ error: "Invalid or blocked media URL." });
   }
 
   if (isYouTubeUrl(safeUrl)) {
@@ -1022,7 +1062,7 @@ app.post("/api/download/info", rateLimit(30, 60_000), async (req, res) => {
       });
     } catch (err) {
       console.error("ytdl info error:", err.message);
-      return res.status(500).json({ error: "Gagal mengambil info YouTube." });
+      return res.status(500).json({ error: "Could not fetch YouTube info." });
     }
   }
 
@@ -1049,12 +1089,12 @@ app.post("/api/download/info", rateLimit(30, 60_000), async (req, res) => {
       });
     } catch (err) {
       console.error("yt-dlp info error:", err.message);
-      return res.status(500).json({ error: "Gagal membaca info media dari URL tersebut." });
+      return res.status(500).json({ error: "Could not read media info from that URL." });
     }
   }
 
   return res.status(400).json({
-    error: "URL ini membutuhkan yt-dlp di sistem Anda. Untuk saat ini YouTube didukung langsung; pasang yt-dlp untuk TikTok/IG.",
+    error: "This URL needs yt-dlp on your system. YouTube works out of the box; install yt-dlp for TikTok/IG.",
   });
 });
 
@@ -1113,10 +1153,10 @@ app.get("/api/download/stream", rateLimit(20, 60_000), async (req, res) => {
 app.use((err, _req, res, _next) => {
   console.error("Server error:", err.message);
   if (err.code === "LIMIT_FILE_SIZE") {
-    return res.status(413).json({ error: "Ukuran file melebihi batas maksimal 500 MB." });
+    return res.status(413).json({ error: "File is larger than the 500 MB limit." });
   }
   if (err.type === "entity.parse.failed") {
-    return res.status(400).json({ error: "Format JSON tidak valid." });
+    return res.status(400).json({ error: "Invalid JSON." });
   }
   res.status(err.status || 500).json({ error: "Terjadi kesalahan pada server." });
 });

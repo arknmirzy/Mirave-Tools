@@ -8,3 +8,4 @@ outputs/
 *.log
 .DS_Store
 .mirave-secret
+.mirave-rooms.json
